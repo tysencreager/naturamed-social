@@ -1,0 +1,529 @@
+/* NaturaMed social components. Shared by every month under posts/.
+   Every post is a 1080 × 1350 <section class="post"> (reel covers: .post--reel, 1080 × 1920).
+   Requires tokens.css. Sizes are canvas pixels; on a phone a post shows at about a third. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* Preview page only: posts stack down the page. render.mjs screenshots each .post. */
+html {
+  background: #D3CFC2;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 48px;
+  padding: 48px 0;
+}
+
+/* ---------- Post frame ---------- */
+
+.post {
+  position: relative;
+  flex: none;
+  width: 1080px;
+  height: 1350px;
+  overflow: hidden;
+  background: var(--cloud);
+  color: var(--graphite);
+  font-family: var(--sans);
+  font-size: 37px;
+  line-height: 1.4;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+.post--reel {
+  height: 1920px;
+}
+
+/* ---------- Header row ---------- */
+
+.post__header {
+  position: absolute;
+  top: var(--my);
+  left: var(--mx);
+  right: var(--mx);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 600 21px/1 var(--sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Letter spacing trails the last glyph; pull the right item back onto the margin. */
+.post__header > :last-child {
+  margin-right: -0.16em;
+}
+
+/* ---------- Content block: eyebrow + headline + block ---------- */
+
+.post__body {
+  position: absolute;
+  top: 190px;
+  left: var(--mx);
+  right: var(--mx);
+}
+
+/* Centers the block between the header row and the footer rule (closing and CTA slides).
+   bottom = 60 px footer offset + the footer's own height. */
+.post__body--centered {
+  bottom: 168px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.eyebrow {
+  font: 600 24px/1 var(--sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--deep);
+  margin-bottom: 24px;
+}
+
+.headline {
+  font: 600 90px/1.04 var(--serif);
+  letter-spacing: -0.015em;
+  color: var(--graphite);
+  text-wrap: balance;
+  margin-bottom: 60px;
+}
+
+.headline--cover {
+  font-size: 104px;
+  line-height: 1;
+  margin-bottom: 28px;
+}
+
+/* Italic accent: the words in *asterisks* in the brief. */
+.headline em,
+.accent {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 400;
+  color: var(--deep);
+}
+
+.subhead {
+  font: 400 46px/1.2 var(--serif);
+  color: var(--graphite);
+}
+
+.body {
+  font: 400 37px/1.4 var(--sans);
+  color: var(--graphite);
+}
+
+.body + .body {
+  margin-top: 28px;
+}
+
+.lede {
+  font: 500 36px/1.3 var(--sans);
+  color: var(--graphite);
+}
+
+.stack > * + * {
+  margin-top: var(--stack-gap, 32px);
+}
+
+/* ---------- Big number ---------- */
+
+.big-number {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  color: var(--deep);
+}
+
+.big-number__value {
+  font: 600 240px/0.8 var(--serif);
+  font-variant-numeric: lining-nums;
+  letter-spacing: -0.02em;
+}
+
+.big-number__unit {
+  font: 600 72px/1 var(--sans);
+}
+
+/* ---------- List rows ---------- */
+
+.list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.list__row {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font: 500 36px/1.3 var(--sans);
+  color: var(--graphite);
+}
+
+.icon-well {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: var(--glacier);
+  color: var(--deep);
+}
+
+.icon-well .icon {
+  width: 44px;
+  height: 44px;
+}
+
+.list--tight {
+  gap: 24px;
+}
+
+.list--tight .icon-well {
+  width: 76px;
+  height: 76px;
+}
+
+.list--tight .icon-well .icon {
+  width: 40px;
+  height: 40px;
+}
+
+/* Lucide-style line icons: inline SVG, 24 × 24 grid, stroke only. */
+.icon {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* ---------- Chip, callout, panel ---------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.chip {
+  display: inline-block;
+  padding: 16px 28px;
+  border-radius: var(--r-pill);
+  background: var(--glacier);
+  font: 500 30px/1.2 var(--sans);
+  color: var(--graphite);
+}
+
+.chip b {
+  font-weight: 600;
+}
+
+.callout {
+  padding: 32px 40px;
+  border-radius: var(--r-card);
+  background: var(--glacier);
+  font: 400 34px/1.4 var(--sans);
+  color: var(--graphite);
+}
+
+.panel {
+  padding: 48px 48px;
+  border-radius: var(--r-card);
+  background: var(--ice);
+}
+
+/* ---------- Number badge ---------- */
+
+.badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: var(--deep);
+  color: var(--cloud);
+}
+
+.badge__value {
+  font: 600 64px/1 var(--serif);
+  font-variant-numeric: lining-nums;
+}
+
+.badge__label {
+  font: 600 20px/1 var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--glacier);
+}
+
+/* ---------- Credential pill ---------- */
+
+.pill {
+  display: inline-block;
+  padding: 16px 28px;
+  border-radius: var(--r-pill);
+  background: var(--white);
+  font: 600 20px/1.2 var(--sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+
+/* ---------- Swipe cue ---------- */
+
+.swipe {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  font: 600 22px/1 var(--sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--deep);
+}
+
+.swipe .icon {
+  width: 72px;
+  height: 16px;
+}
+
+/* ---------- Logo ---------- */
+
+/* Always the real SVG from brand/logos/ as <img>. Width follows the 766.94 × 216.89 viewBox. */
+.logo {
+  display: block;
+  height: 40px;
+  width: auto;
+  aspect-ratio: 766.94 / 216.89;
+}
+
+/* ---------- Footer ---------- */
+
+.post__footer {
+  position: absolute;
+  left: var(--mx);
+  right: var(--mx);
+  bottom: 60px;
+}
+
+.source {
+  margin-bottom: 24px;
+  font: 400 22px/1.35 var(--sans);
+  color: var(--muted);
+}
+
+.post__footer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 22px;
+  border-top: 2px solid var(--steel);
+}
+
+.post__footer-url {
+  margin-right: -0.16em;
+  font: 600 20px/1 var(--sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.disclaimer {
+  margin-top: 16px;
+  font: 400 22px/1.3 var(--sans);
+  color: var(--muted);
+}
+
+/* ---------- Byline footer (single-image NumberPost) ---------- */
+
+.byline {
+  position: absolute;
+  left: var(--mx);
+  right: var(--mx);
+  bottom: 60px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.byline__photo {
+  flex: none;
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.byline__text {
+  flex: 1;
+}
+
+.byline__name {
+  font: 600 22px/1.3 var(--sans);
+  color: var(--graphite);
+}
+
+.byline__note {
+  margin-top: 4px;
+  font: 400 20px/1.3 var(--sans);
+  color: var(--muted);
+}
+
+.byline .logo {
+  flex: none;
+  margin-left: 24px;
+}
+
+/* ---------- Facts under a rule ---------- */
+
+.facts {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 32px;
+  border-top: 2px solid var(--steel);
+  font: 400 34px/1.35 var(--sans);
+  color: var(--graphite);
+}
+
+.facts li {
+  position: relative;
+  padding-left: 34px;
+}
+
+.facts li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.55em;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--deep);
+}
+
+/* ---------- Cover ---------- */
+
+.cover-photo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1080px;
+  height: 700px;
+  overflow: hidden;
+}
+
+.cover-photo > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--focus, 50% 50%);
+}
+
+.cover-photo .pill {
+  position: absolute;
+  left: var(--mx);
+  bottom: 32px;
+}
+
+.cover-text {
+  position: absolute;
+  top: 764px;
+  left: var(--mx);
+  right: var(--mx);
+}
+
+.cover-foot {
+  position: absolute;
+  left: var(--mx);
+  right: var(--mx);
+  bottom: var(--my);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cover-foot .logo {
+  height: 48px;
+}
+
+/* ---------- CTA variant ---------- */
+
+.post--cta {
+  background: var(--deep);
+  color: var(--cloud);
+}
+
+.post--cta .post__header,
+.post--cta .post__footer-url,
+.post--cta .disclaimer {
+  color: var(--glacier);
+}
+
+.post--cta .headline,
+.post--cta .body,
+.post--cta .list__row {
+  color: var(--cloud);
+}
+
+.post--cta .headline em {
+  color: var(--glacier);
+}
+
+.post--cta .body {
+  font-size: 38px;
+}
+
+.post--cta .post__footer-row {
+  border-top-color: var(--glacier);
+}
+
+.post--cta .icon-well {
+  width: 72px;
+  height: 72px;
+  background: transparent;
+  border: 2px solid var(--cloud);
+  color: var(--cloud);
+}
+
+.post--cta .icon-well .icon {
+  width: 34px;
+  height: 34px;
+}
+
+/* ---------- Placeholders ---------- */
+
+/* Anything still in [brackets] gets this so it's easy to spot before posting. */
+.placeholder {
+  outline: 3px dashed #E0A100;
+  outline-offset: 4px;
+}

@@ -1,0 +1,253 @@
+{
+  "images": [
+    {
+      "slot": "hero",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (259 of 433).jpg",
+      "focus": "50% 30%",
+      "alt": "Dr. Karolina Skrzypek in a white coat with a stethoscope, leaning on an exam table in a bright exam room",
+      "files": [
+        {
+          "src": "/assets/img/home/hero-640.webp",
+          "width": 640,
+          "height": 960,
+          "bytes": 23972
+        },
+        {
+          "src": "/assets/img/home/hero-960.webp",
+          "width": 960,
+          "height": 1440,
+          "bytes": 42964
+        },
+        {
+          "src": "/assets/img/home/hero-1280.webp",
+          "width": 1280,
+          "height": 1920,
+          "bytes": 70734
+        },
+        {
+          "src": "/assets/img/home/hero-1600.webp",
+          "width": 1600,
+          "height": 2400,
+          "bytes": 109992
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "who",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (297 of 433).jpg",
+      "focus": "50% 35%",
+      "alt": "A woman in a white sweater reads a magazine while sitting in a calm, light-filled room",
+      "files": [
+        {
+          "src": "/assets/img/home/who-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 14352
+        },
+        {
+          "src": "/assets/img/home/who-800.webp",
+          "width": 800,
+          "height": 1200,
+          "bytes": 30312
+        },
+        {
+          "src": "/assets/img/home/who-1200.webp",
+          "width": 1200,
+          "height": 1800,
+          "bytes": 56324
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "whole-you",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (264 of 433).jpg",
+      "focus": "60% 40%",
+      "alt": "Dr. Skrzypek talks with a woman across a desk in a bright consultation room",
+      "files": [
+        {
+          "src": "/assets/img/home/whole-you-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 14092
+        },
+        {
+          "src": "/assets/img/home/whole-you-800.webp",
+          "width": 800,
+          "height": 1200,
+          "bytes": 27970
+        },
+        {
+          "src": "/assets/img/home/whole-you-1200.webp",
+          "width": 1200,
+          "height": 1800,
+          "bytes": 52510
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "services",
+      "source": "EDITED3 (3 of 7).jpg",
+      "focus": "45% 45%",
+      "alt": "Dr. Skrzypek points to a whiteboard with the word Hormones written on it",
+      "files": [
+        {
+          "src": "/assets/img/home/services-480.webp",
+          "width": 480,
+          "height": 732,
+          "bytes": 30000
+        },
+        {
+          "src": "/assets/img/home/services-800.webp",
+          "width": 800,
+          "height": 1221,
+          "bytes": 60250
+        },
+        {
+          "src": "/assets/img/home/services-1200.webp",
+          "width": 1200,
+          "height": 1831,
+          "bytes": 111198
+        }
+      ],
+      "aspect": "4362 / 6654"
+    },
+    {
+      "slot": "dr-skrzypek",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (307 of 433).jpg",
+      "focus": "45% 40%",
+      "alt": "Dr. Skrzypek reviews information on a computer with a colleague beside her",
+      "files": [
+        {
+          "src": "/assets/img/home/dr-skrzypek-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 25556
+        },
+        {
+          "src": "/assets/img/home/dr-skrzypek-800.webp",
+          "width": 800,
+          "height": 1200,
+          "bytes": 51090
+        },
+        {
+          "src": "/assets/img/home/dr-skrzypek-1200.webp",
+          "width": 1200,
+          "height": 1800,
+          "bytes": 92982
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "acupuncture",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (175 of 433).jpg",
+      "focus": "55% 50%",
+      "alt": "An acupuncture physician places fine needles along a patient's upper back",
+      "files": [
+        {
+          "src": "/assets/img/home/acupuncture-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 10972
+        },
+        {
+          "src": "/assets/img/home/acupuncture-800.webp",
+          "width": 800,
+          "height": 1200,
+          "bytes": 22508
+        },
+        {
+          "src": "/assets/img/home/acupuncture-1200.webp",
+          "width": 1200,
+          "height": 1800,
+          "bytes": 41606
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "katarzyna-rusnak",
+      "source": "Katarzyna Rusnak .jpg",
+      "focus": "50% 35%",
+      "alt": "Katarzyna Rusnak, acupuncture physician at NaturaMed",
+      "files": [
+        {
+          "src": "/assets/img/team/katarzyna-rusnak-240.webp",
+          "width": 240,
+          "height": 360,
+          "bytes": 5398
+        },
+        {
+          "src": "/assets/img/team/katarzyna-rusnak-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 12582
+        }
+      ],
+      "aspect": "4480 / 6720"
+    },
+    {
+      "slot": "how",
+      "source": "EDITED2 (3 of 8).jpg",
+      "focus": "50% 40%",
+      "alt": "Dr. Skrzypek with four members of the NaturaMed care team",
+      "files": [
+        {
+          "src": "/assets/img/home/how-800.webp",
+          "width": 800,
+          "height": 521,
+          "bytes": 22680
+        },
+        {
+          "src": "/assets/img/home/how-1200.webp",
+          "width": 1200,
+          "height": 782,
+          "bytes": 37168
+        },
+        {
+          "src": "/assets/img/home/how-1600.webp",
+          "width": 1600,
+          "height": 1042,
+          "bytes": 55538
+        }
+      ],
+      "aspect": "6492 / 4228"
+    },
+    {
+      "slot": "closing",
+      "source": "Orlando Brand Photographer Karolina NaturaMed (284 of 433).jpg",
+      "focus": "45% 55%",
+      "alt": "Dr. Skrzypek and a team member look at a laptop at the NaturaMed front desk",
+      "files": [
+        {
+          "src": "/assets/img/home/closing-480.webp",
+          "width": 480,
+          "height": 720,
+          "bytes": 14020
+        },
+        {
+          "src": "/assets/img/home/closing-800.webp",
+          "width": 800,
+          "height": 1200,
+          "bytes": 28078
+        },
+        {
+          "src": "/assets/img/home/closing-1200.webp",
+          "width": 1200,
+          "height": 1800,
+          "bytes": 51734
+        }
+      ],
+      "aspect": "4480 / 6720"
+    }
+  ],
+  "og": {
+    "src": "/assets/img/og-home.jpg",
+    "width": 1200,
+    "height": 630,
+    "bytes": 42955
+  }
+}

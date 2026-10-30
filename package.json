@@ -1,0 +1,16 @@
+{
+  "name": "naturamed-social",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NaturaMed social content: static posts and reel covers, rendered to PNG.",
+  "type": "module",
+  "scripts": {
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/playfair-display": "^5.3.0",
+    "playwright": "1.63.0",
+    "sharp": "^0.35.5"
+  }
+}
