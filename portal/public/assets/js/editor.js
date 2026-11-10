@@ -1,0 +1,489 @@
+// Team only: create or edit a post and upload its files.
+
+import { CONFIG } from './config.js';
+import { api, isAdmin, findPost, findBatch } from './api.js';
+import { h, fill, icon, toast, fmtBytes, fmtClock, plural } from './dom.js';
+import { TYPES, field, notice } from './ui.js';
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'];
+const MAX_SLIDES = 20;
+
+const RULES = {
+  reel: { accept: VIDEO_TYPES, multiple: false, hint: 'One video, 9:16. MP4 plays everywhere; MOV may not play in Chrome.' },
+  carousel: { accept: [...IMAGE_TYPES, ...VIDEO_TYPES], multiple: true, hint: `2 to ${MAX_SLIDES} slides, in order. 1080 × 1350 looks best.` },
+  static: { accept: IMAGE_TYPES, multiple: false, hint: 'One image. 1080 × 1350 looks best.' },
+};
+
+/* ---------- reading a file's size, length and a cover frame ---------- */
+
+function readImage(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight, preview: url });
+    img.onerror = () => resolve({ preview: url });
+    img.src = url;
+  });
+}
+
+function readVideo(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    const out = { preview: null, objectUrl: url };
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(out);
+    };
+    const timer = setTimeout(finish, 8000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.onloadedmetadata = () => {
+      out.width = video.videoWidth;
+      out.height = video.videoHeight;
+      out.duration = Number.isFinite(video.duration) ? video.duration : null;
+      video.currentTime = Math.min(0.6, (out.duration || 1) / 2);
+    };
+    video.onseeked = () => {
+      try {
+        const scale = Math.min(1, 1080 / (video.videoWidth || 1080));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) {
+              out.posterBlob = blob;
+              out.preview = URL.createObjectURL(blob);
+            }
+            finish();
+          },
+          'image/jpeg',
+          0.84,
+        );
+      } catch {
+        finish();
+      }
+    };
+    video.onerror = finish;
+    video.src = url;
+  });
+}
+
+/* ---------- chunked upload with progress ---------- */
+
+function putPart(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (event) => onProgress(event.loaded);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response);
+      else reject(new Error((xhr.response && xhr.response.error) || 'The upload was interrupted. Please try again.'));
+    };
+    xhr.onerror = () => reject(new Error('The upload was interrupted. Check your connection and try again.'));
+    xhr.send(blob);
+  });
+}
+
+async function uploadFile(postId, blob, contentType, meta, onProgress) {
+  const started = await api('uploads', { method: 'POST', body: { post_id: postId, content_type: contentType, size: blob.size, purpose: meta.purpose } });
+  const parts = [];
+  try {
+    const count = Math.ceil(blob.size / started.part_size);
+    for (let i = 0; i < count; i++) {
+      const offset = i * started.part_size;
+      const chunk = blob.slice(offset, offset + started.part_size);
+      const query = new URLSearchParams({ post_id: postId, key: started.key, upload_id: started.upload_id, part: String(i + 1) });
+      let attempt = 0;
+      for (;;) {
+        try {
+          parts.push(await putPart(`/api/uploads/part?${query}`, chunk, (loaded) => onProgress(offset + loaded)));
+          break;
+        } catch (err) {
+          if (++attempt >= 3) throw err;
+          await new Promise((r) => setTimeout(r, 1200 * attempt));
+        }
+      }
+    }
+    return await api('uploads/complete', { method: 'POST', body: { post_id: postId, key: started.key, upload_id: started.upload_id, parts, ...meta } });
+  } catch (err) {
+    api('uploads/abort', { method: 'POST', body: { post_id: postId, key: started.key, upload_id: started.upload_id } }).catch(() => {});
+    throw err;
+  }
+}
+
+/* ---------- the editor ---------- */
+
+export async function editorView(ctx, { batchId, postId }) {
+  if (!isAdmin()) return { el: notice('That page is for the team.', '', { label: 'Back to overview', href: '#/' }) };
+  const existing = postId ? findPost(postId) : null;
+  const batch = existing ? existing.batch : findBatch(batchId);
+  if (!batch || (postId && !existing)) return { el: notice('That post is not here.', 'It may have been removed.', { label: 'Back to overview', href: '#/' }) };
+  const post = existing ? existing.post : null;
+  const live = post && !post.hidden && batch.status === 'shared';
+
+  let type = post ? post.type : 'carousel';
+  // Each item is an uploaded file ({ media }) or a new one ({ file, ... }).
+  let items = post ? post.media.map((media) => ({ media })) : [];
+  const removed = [];
+  let cover = null; // optional custom cover image for a reel
+  let saving = false;
+  let savedId = post ? post.id : null; // set once a new post exists, so a retry never creates a duplicate
+  const objectUrls = [];
+
+  const title = h('input', { class: 'input', type: 'text', maxlength: '140', required: true, value: post ? post.title : '', placeholder: 'How much water do you actually need?' });
+  const caption = h('textarea', { class: 'input', rows: 9, maxlength: '5000', placeholder: 'The caption exactly as it will be posted, hashtags included.' });
+  caption.value = post ? post.caption : '';
+  const captionCount = h('span', { class: 'field-count' });
+  const date = h('input', { class: 'input', type: 'date', value: post && post.scheduled_for ? post.scheduled_for : '' });
+  const platforms = ['instagram', 'facebook'].map((name) => {
+    const box = h('input', { type: 'checkbox', value: name, checked: post ? post.platforms.includes(name) : true });
+    return { name, box, el: h('label', { class: 'check' }, box, h('span', {}, name === 'instagram' ? 'Instagram' : 'Facebook')) };
+  });
+
+  const paintCount = () => {
+    const tags = (caption.value.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+    captionCount.textContent = `${caption.value.length} / ${CONFIG.captionLimit} · ${tags} ${plural(tags, 'hashtag')}`;
+    captionCount.classList.toggle('is-over', caption.value.length > CONFIG.captionLimit);
+  };
+  caption.addEventListener('input', paintCount);
+  paintCount();
+
+  /* type picker */
+  const typeButtons = Object.entries(TYPES).map(([value, info]) =>
+    h(
+      'button',
+      {
+        class: 'type-option',
+        type: 'button',
+        dataset: { value },
+        onclick: () => {
+          type = value;
+          paintType();
+          paintFiles();
+        },
+      },
+      icon(info.icon, 22),
+      h('span', {}, info.label),
+    ),
+  );
+  const fileHint = h('p', { class: 'field-hint' });
+  const fileInput = h('input', { type: 'file', class: 'visually-hidden', id: 'file-input' });
+  const coverInput = h('input', { type: 'file', class: 'visually-hidden', accept: IMAGE_TYPES.join(',') });
+  const dropzone = h(
+    'label',
+    { class: 'dropzone', for: 'file-input' },
+    icon('upload', 26),
+    h('span', { class: 'dropzone-title' }, 'Choose files or drop them here'),
+    h('span', { class: 'dropzone-sub' }),
+  );
+  const fileList = h('ol', { class: 'file-list' });
+  const coverRow = h('div', { class: 'cover-row' });
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const progress = h('div', { class: 'upload-progress', hidden: true }, h('div', { class: 'upload-progress-bar' }, h('span', {})), h('p', { class: 'upload-progress-text' }));
+
+  function paintType() {
+    const rule = RULES[type];
+    typeButtons.forEach((btn) => {
+      const on = btn.dataset.value === type;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    fileInput.accept = rule.accept.join(',');
+    fileInput.multiple = rule.multiple;
+    fileHint.textContent = rule.hint;
+    dropzone.querySelector('.dropzone-sub').textContent = type === 'reel' ? 'MP4 or MOV, up to 1 GB' : 'JPG, PNG or WebP';
+  }
+
+  const kindOf = (item) => (item.media ? item.media.kind : item.kind);
+
+  function paintFiles() {
+    const full = type === 'carousel' ? items.length >= MAX_SLIDES : items.length >= 1;
+    dropzone.hidden = full;
+    fill(fileList, ...items.map((item, index) => {
+        const src = item.media ? (item.media.kind === 'video' ? item.media.poster : item.media.url) : item.preview;
+        const name = item.media ? (item.media.kind === 'video' ? 'Video' : 'Image') : item.file.name;
+        const size = item.media ? item.media.size : item.file.size;
+        const dims = item.media ? item.media : item;
+        const wrongKind = (type === 'reel' && kindOf(item) !== 'video') || (type === 'static' && kindOf(item) !== 'image');
+        return h(
+          'li',
+          { class: `file-row${wrongKind ? ' is-wrong' : ''}` },
+          type === 'carousel' && h('span', { class: 'file-index' }, String(index + 1)),
+          h('span', { class: 'file-thumb' }, src ? h('img', { src, alt: '' }) : icon(kindOf(item) === 'video' ? 'reel' : 'static', 22)),
+          h(
+            'span',
+            { class: 'file-info' },
+            h('span', { class: 'file-name' }, name),
+            h(
+              'span',
+              { class: 'file-meta' },
+              [
+                item.media ? 'Uploaded' : 'New',
+                fmtBytes(size),
+                dims.width && dims.height && `${dims.width} × ${dims.height}`,
+                dims.duration && fmtClock(dims.duration),
+                wrongKind && (type === 'reel' ? 'A reel needs a video' : 'A static post needs an image'),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ),
+          ),
+          type === 'carousel' &&
+            h(
+              'span',
+              { class: 'file-move' },
+              h('button', { class: 'icon-btn', type: 'button', disabled: index === 0, 'aria-label': `Move slide ${index + 1} earlier`, onclick: () => move(index, -1) }, icon('arrowUp', 18)),
+              h('button', { class: 'icon-btn', type: 'button', disabled: index === items.length - 1, 'aria-label': `Move slide ${index + 1} later`, onclick: () => move(index, 1) }, icon('arrowDown', 18)),
+            ),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Remove ${name}`, onclick: () => remove(index) }, icon('x', 18)),
+        );
+      }),
+    );
+
+    // Reel cover
+    const video = items.find((item) => kindOf(item) === 'video');
+    coverRow.hidden = type !== 'reel' || !video;
+    if (!coverRow.hidden) {
+      const current = cover ? cover.preview : video.media ? video.media.poster : video.preview;
+      fill(coverRow, h('span', { class: 'file-thumb file-thumb-tall' }, current ? h('img', { src: current, alt: '' }) : icon('static', 22)),
+        h(
+          'span',
+          { class: 'file-info' },
+          h('span', { class: 'file-name' }, 'Cover'),
+          h('span', { class: 'file-meta' }, cover ? cover.file.name : 'A frame from the video. Upload a designed cover to replace it.'),
+        ),
+        h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => coverInput.click() }, cover ? 'Change cover' : 'Upload cover'),
+        cover && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove custom cover', onclick: () => ((cover = null), paintFiles()) }, icon('x', 18)),
+      );
+    }
+  }
+
+  function move(index, by) {
+    const [item] = items.splice(index, 1);
+    items.splice(index + by, 0, item);
+    paintFiles();
+  }
+
+  function remove(index) {
+    const [item] = items.splice(index, 1);
+    if (item.media) removed.push(item.media.id);
+    paintFiles();
+  }
+
+  async function addFiles(fileListLike) {
+    error.hidden = true;
+    const rule = RULES[type];
+    const rejected = [];
+    for (const file of [...fileListLike]) {
+      if (!rule.accept.includes(file.type)) {
+        rejected.push(file.name);
+        continue;
+      }
+      if (!rule.multiple && items.length >= 1) break;
+      if (items.length >= MAX_SLIDES) break;
+      const kind = file.type.startsWith('video/') ? 'video' : 'image';
+      const info = kind === 'video' ? await readVideo(file) : await readImage(file);
+      for (const key of ['preview', 'objectUrl']) if (info[key]) objectUrls.push(info[key]);
+      items.push({ file, kind, ...info });
+      paintFiles();
+    }
+    if (rejected.length) {
+      error.textContent = `${rejected.join(', ')} ${rejected.length === 1 ? 'is' : 'are'} not a supported file type for a ${TYPES[type].label.toLowerCase()}. iPhone HEIC photos need exporting as JPG first.`;
+      error.hidden = false;
+    }
+  }
+
+  fileInput.addEventListener('change', () => {
+    addFiles(fileInput.files);
+    fileInput.value = '';
+  });
+  coverInput.addEventListener('change', async () => {
+    const file = coverInput.files[0];
+    coverInput.value = '';
+    if (!file || !IMAGE_TYPES.includes(file.type)) return;
+    const info = await readImage(file);
+    objectUrls.push(info.preview);
+    cover = { file, ...info };
+    paintFiles();
+  });
+  for (const type_ of ['dragenter', 'dragover']) {
+    dropzone.addEventListener(type_, (event) => {
+      event.preventDefault();
+      dropzone.classList.add('is-over');
+    });
+  }
+  for (const type_ of ['dragleave', 'drop']) {
+    dropzone.addEventListener(type_, (event) => {
+      event.preventDefault();
+      dropzone.classList.remove('is-over');
+    });
+  }
+  dropzone.addEventListener('drop', (event) => addFiles(event.dataTransfer.files));
+
+  /* revision options (only once the client can already see the post) */
+  const revise = h('input', { type: 'checkbox', checked: !!post && post.status !== 'pending' });
+  const reviseNote = h('textarea', { class: 'input', rows: 2, maxlength: '2000', placeholder: 'What changed, in a line or two.' });
+  const reviseBox =
+    live &&
+    h(
+      'div',
+      { class: 'callout revise' },
+      h('label', { class: 'check' }, revise, h('span', {}, h('b', {}, `Send to ${CONFIG.clientName} as version ${post.version + 1}`), h('span', { class: 'field-hint' }, 'Marks it ready for review again and settles the earlier notes.'))),
+      field('What changed', reviseNote, { optional: true }),
+    );
+
+  function validate() {
+    if (!title.value.trim()) return 'Give the post a name.';
+    const kinds = items.map(kindOf);
+    if (type === 'reel' && !(items.length === 1 && kinds[0] === 'video')) return 'A reel needs exactly one video.';
+    if (type === 'static' && !(items.length === 1 && kinds[0] === 'image')) return 'A static post needs exactly one image.';
+    if (type === 'carousel' && items.length < 2) return 'A carousel needs at least two slides.';
+    if (!platforms.some((p) => p.box.checked)) return 'Choose at least one platform.';
+    return null;
+  }
+
+  const saveBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, post && !post.hidden ? 'Save changes' : 'Add to round');
+  const cancelHref = post && !post.hidden ? `#/post/${post.id}` : `#/round/${batch.id}`;
+
+  async function save() {
+    const problem = validate();
+    if (problem) {
+      error.textContent = problem;
+      error.hidden = false;
+      error.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    error.hidden = true;
+    saving = true;
+    saveBtn.disabled = true;
+    progress.hidden = false;
+    const bar = progress.querySelector('.upload-progress-bar span');
+    const label = progress.querySelector('.upload-progress-text');
+    const setProgress = (fraction, text) => {
+      bar.style.setProperty('width', `${Math.round(fraction * 100)}%`);
+      label.textContent = text;
+    };
+
+    try {
+      const fields = {
+        type,
+        title: title.value,
+        caption: caption.value,
+        scheduled_for: date.value || null,
+        platforms: platforms.filter((p) => p.box.checked).map((p) => p.name),
+      };
+      setProgress(0, 'Saving…');
+      if (savedId) await api(`posts/${savedId}`, { method: 'PATCH', body: fields });
+      else savedId = (await api('posts', { method: 'POST', body: { ...fields, batch_id: batch.id } })).id;
+      const id = savedId;
+
+      for (const mediaId of removed.splice(0)) await api(`media/${mediaId}`, { method: 'DELETE' });
+
+      const fresh = items.filter((item) => item.file);
+      const totalBytes = fresh.reduce((sum, item) => sum + item.file.size, 0) || 1;
+      let doneBytes = 0;
+      for (const [n, item] of fresh.entries()) {
+        const text = `Uploading ${n + 1} of ${fresh.length}: ${item.file.name}`;
+        const media = await uploadFile(id, item.file, item.file.type, { purpose: 'media', width: item.width, height: item.height, duration: item.duration }, (loaded) =>
+          setProgress((doneBytes + loaded) / totalBytes, text),
+        );
+        doneBytes += item.file.size;
+        // Keep the server copy so a retry after a later failure does not upload it twice.
+        const posterBlob = item.posterBlob;
+        item.media = { id: media.id, kind: media.kind, url: media.url, poster: item.preview, size: item.file.size, width: item.width, height: item.height, duration: item.duration };
+        delete item.file;
+        if (media.kind === 'video' && posterBlob && !(type === 'reel' && cover)) {
+          await uploadFile(id, posterBlob, 'image/jpeg', { purpose: 'poster', media_id: media.id }, () => {}).catch(() => {});
+        }
+      }
+
+      if (type === 'reel' && cover) {
+        setProgress(1, 'Uploading cover…');
+        const video = items.find((item) => kindOf(item) === 'video');
+        await uploadFile(id, cover.file, cover.file.type, { purpose: 'poster', media_id: video.media.id }, () => {});
+        cover = null;
+      }
+
+      setProgress(1, 'Finishing…');
+      const finish = { media_order: items.map((item) => item.media.id), hidden: false };
+      if (live && revise.checked) Object.assign(finish, { new_version: true, version_note: reviseNote.value });
+      await api(`posts/${id}`, { method: 'PATCH', body: finish });
+      saving = false;
+      toast(live && revise.checked ? `Version ${post.version + 1} is ready for ${CONFIG.clientName}.` : post && !post.hidden ? 'Saved.' : 'Post added to the round.');
+      ctx.navigate(`#/post/${id}`);
+    } catch (err) {
+      saving = false;
+      saveBtn.disabled = false;
+      progress.hidden = true;
+      error.textContent = `${err.message} Nothing already uploaded is lost: press save to pick up where it stopped.`;
+      error.hidden = false;
+      paintFiles();
+    }
+  }
+
+  const beforeUnload = (event) => {
+    if (saving) event.preventDefault();
+  };
+  window.addEventListener('beforeunload', beforeUnload);
+
+  paintType();
+  paintFiles();
+
+  const el = h(
+    'div',
+    { class: 'page page-narrow' },
+    h(
+      'div',
+      { class: 'page-head' },
+      h(
+        'div',
+        {},
+        h('a', { class: 'back-link', href: cancelHref }, icon('arrowLeft', 16), post && !post.hidden ? post.title : batch.title),
+        h('p', { class: 'eyebrow' }, batch.title),
+        h('h1', { class: 'display display-sm' }, post ? (post.hidden ? 'Finish this post' : 'Edit post') : 'Add a post'),
+      ),
+    ),
+    h(
+      'form',
+      {
+        class: 'form card editor',
+        novalidate: true,
+        onsubmit: (event) => {
+          event.preventDefault();
+          if (!saving) save();
+        },
+      },
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Format'), h('div', { class: 'type-options' }, typeButtons)),
+      field('Post name', title, { hint: `Shown to ${CONFIG.clientName} as the title of the post.` }),
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Files'), fileHint, fileList, coverRow, dropzone, fileInput, coverInput),
+      h('div', { class: 'field' }, h('div', { class: 'field-label-row' }, h('label', { class: 'field-label', for: 'caption-input' }, 'Caption'), captionCount), Object.assign(caption, { id: 'caption-input' })),
+      h(
+        'div',
+        { class: 'field-pair' },
+        field('Planned date', date, { optional: true }),
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Platforms'), h('div', { class: 'checks' }, platforms.map((p) => p.el))),
+      ),
+      reviseBox,
+      error,
+      progress,
+      h('div', { class: 'form-actions' }, h('a', { class: 'btn btn-secondary btn-lg', href: cancelHref }, 'Cancel'), saveBtn),
+    ),
+  );
+
+  return {
+    el,
+    cleanup() {
+      window.removeEventListener('beforeunload', beforeUnload);
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    },
+  };
+}

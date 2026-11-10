@@ -1,0 +1,76 @@
+// Database tables. They are created on first request, so a fresh D1 database
+// needs no manual setup. Keep every statement idempotent (IF NOT EXISTS).
+
+const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS batches (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    due TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL,
+    shared_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS posts (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    platforms TEXT NOT NULL DEFAULT 'instagram',
+    scheduled_for TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    version INTEGER NOT NULL DEFAULT 1,
+    hidden INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    decided_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS media (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    r2_key TEXT NOT NULL,
+    poster_key TEXT,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    width INTEGER,
+    height INTEGER,
+    duration REAL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    author TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    body TEXT NOT NULL DEFAULT '',
+    media_id TEXT,
+    timecode REAL,
+    caption_suggestion TEXT,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS login_attempts (
+    ip TEXT NOT NULL,
+    at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS posts_batch ON posts (batch_id)`,
+  `CREATE INDEX IF NOT EXISTS media_post ON media (post_id)`,
+  `CREATE INDEX IF NOT EXISTS notes_post ON notes (post_id)`,
+  `CREATE INDEX IF NOT EXISTS attempts_ip ON login_attempts (ip, at)`,
+];
+
+let ready = null;
+
+export function ensureSchema(env) {
+  if (!ready) {
+    ready = env.DB.batch(STATEMENTS.map((sql) => env.DB.prepare(sql))).catch((err) => {
+      ready = null;
+      throw err;
+    });
+  }
+  return ready;
+}

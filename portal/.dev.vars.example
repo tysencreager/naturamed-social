@@ -1,0 +1,5 @@
+# Local development only. Copy to .dev.vars (which is never committed).
+CLIENT_PASSCODE=maitland-review
+ADMIN_PASSCODE=team-local-passcode
+SESSION_SECRET=local-development-secret-change-me-0123456789
+CLIENT_NAME=Karolina
