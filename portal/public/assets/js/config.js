@@ -1,7 +1,7 @@
 // Names and labels used across the portal. Edit these to reuse the portal for another client.
 export const CONFIG = {
   brand: 'NaturaMed',
-  handle: 'naturasmed',
+  handle: 'naturamed',
   clientName: 'Karolina',
   teamName: 'Tysen',
   agency: 'Elevate Growth Solutions',
