@@ -1,0 +1,159 @@
+// Pieces shared by several screens: labels, pills, cards, the progress meter.
+
+import { CONFIG } from './config.js';
+import { h, icon, fmtDay, fmtClock, plural } from './dom.js';
+import { isAdmin, tally } from './api.js';
+import { thumbFor } from './viewer.js';
+
+export const TYPES = {
+  reel: { label: 'Reel', icon: 'reel' },
+  carousel: { label: 'Carousel', icon: 'carousel' },
+  static: { label: 'Static post', icon: 'static' },
+};
+
+const PLATFORM_LABELS = { instagram: 'Instagram', facebook: 'Facebook' };
+export const platformText = (post) => post.platforms.map((p) => PLATFORM_LABELS[p] || p).join(' + ');
+
+export function statusInfo(post) {
+  if (post.hidden) return { label: 'Upload not finished', tone: 'draft', icon: 'alert' };
+  if (post.status === 'approved') return { label: 'Approved', tone: 'ok', icon: 'check' };
+  if (post.status === 'changes') return { label: 'Edits requested', tone: 'warn', icon: 'pencil' };
+  if (post.version > 1) return { label: 'Revised, ready for review', tone: 'pending', icon: 'eye' };
+  return { label: isAdmin() ? `Waiting on ${CONFIG.clientName}` : 'Ready for review', tone: 'pending', icon: 'eye' };
+}
+
+export function pill(label, tone = 'pending', iconName) {
+  return h('span', { class: `pill pill-${tone}` }, iconName && icon(iconName, 14), label);
+}
+
+export const statusPill = (post) => {
+  const info = statusInfo(post);
+  return pill(info.label, info.tone, info.icon);
+};
+
+export function typeDetail(post) {
+  const first = post.media[0];
+  if (post.type === 'reel') return first && first.duration ? `Reel · ${fmtClock(first.duration)}` : 'Reel';
+  if (post.type === 'carousel') return `Carousel · ${post.media.length} ${plural(post.media.length, 'slide')}`;
+  return 'Static post';
+}
+
+export const openNotes = (post) => post.notes.filter((n) => n.kind !== 'version' && n.kind !== 'approve' && !n.resolved);
+
+/* ---------- post card ---------- */
+
+export function postCard(post) {
+  const notes = openNotes(post).length;
+  return h(
+    'a',
+    { class: `card post-card${post.hidden ? ' is-hidden' : ''}`, href: post.hidden ? `#/post/${post.id}/edit` : `#/post/${post.id}` },
+    h('div', { class: 'post-card-thumb' }, thumbFor(post.media[0], { alt: '' }), h('span', { class: 'type-glyph' }, icon(TYPES[post.type].icon, 16))),
+    h(
+      'div',
+      { class: 'post-card-body' },
+      h('p', { class: 'eyebrow' }, typeDetail(post)),
+      h('h3', { class: 'post-card-title' }, post.title),
+      h(
+        'p',
+        { class: 'post-card-meta' },
+        [post.scheduled_for && `Planned for ${fmtDay(post.scheduled_for)}`, platformText(post)].filter(Boolean).join(' · ') || 'No date yet',
+      ),
+      h(
+        'div',
+        { class: 'post-card-foot' },
+        statusPill(post),
+        notes > 0 && h('span', { class: 'note-count' }, icon('message', 15), `${notes} ${plural(notes, 'note')}`),
+      ),
+    ),
+  );
+}
+
+/* ---------- profile grid preview ---------- */
+
+export function profileGrid(posts) {
+  // Newest first, the way a profile shows them.
+  const ordered = [...posts].filter((p) => !p.hidden).reverse();
+  return h(
+    'div',
+    { class: 'profile' },
+    h(
+      'div',
+      { class: 'profile-head' },
+      h('span', { class: 'avatar' }, h('img', { src: '/assets/brand/NM_MONO_SKY_RGB.png', alt: '' })),
+      h('div', {}, h('p', { class: 'profile-handle' }, CONFIG.handle), h('p', { class: 'profile-sub' }, 'How these sit together on the profile')),
+    ),
+    h(
+      'div',
+      { class: 'profile-grid' },
+      ordered.map((post) =>
+        h(
+          'a',
+          { class: 'profile-tile', href: `#/post/${post.id}`, 'aria-label': `${post.title}, ${statusInfo(post).label}` },
+          thumbFor(post.media[0]),
+          h('span', { class: 'profile-tile-type' }, icon(TYPES[post.type].icon, 16)),
+          h('span', { class: `profile-tile-status tone-${statusInfo(post).tone}` }, icon(statusInfo(post).icon, 12)),
+        ),
+      ),
+    ),
+  );
+}
+
+/* ---------- progress meter ---------- */
+
+export function progressMeter(batch, { compact = false } = {}) {
+  const t = tally(batch);
+  const reviewed = t.approved + t.changes;
+  const bar = h('div', { class: 'progress-bar' });
+  for (const [count, tone] of [
+    [t.approved, 'ok'],
+    [t.changes, 'warn'],
+    [t.pending, 'pending'],
+  ]) {
+    if (!count) continue;
+    const seg = h('span', { class: `progress-seg tone-${tone}` });
+    seg.style.setProperty('flex-grow', String(count));
+    bar.append(seg);
+  }
+  const legend = h(
+    'ul',
+    { class: 'progress-legend' },
+    h('li', { class: 'tone-ok' }, h('b', {}, t.approved), ' approved'),
+    h('li', { class: 'tone-warn' }, h('b', {}, t.changes), ` ${plural(t.changes, 'edit request')}`),
+    h('li', { class: 'tone-pending' }, h('b', {}, t.pending), ' to review'),
+  );
+  return h(
+    'div',
+    { class: `progress${compact ? ' progress-compact' : ''}`, role: 'img', 'aria-label': `${reviewed} of ${t.total} reviewed` },
+    bar,
+    legend,
+  );
+}
+
+/* ---------- form field ---------- */
+
+export function field(label, control, { hint, optional = false } = {}) {
+  const id = control.id || `f-${Math.random().toString(36).slice(2, 9)}`;
+  control.id = id;
+  return h(
+    'div',
+    { class: 'field' },
+    h('label', { class: 'field-label', for: id }, label, optional && h('span', { class: 'field-optional' }, 'Optional')),
+    control,
+    hint && h('p', { class: 'field-hint' }, hint),
+  );
+}
+
+/* ---------- empty and error states ---------- */
+
+export function notice(title, body, action) {
+  return h(
+    'div',
+    { class: 'notice' },
+    h('h1', { class: 'display display-sm' }, title),
+    body && h('p', { class: 'lede' }, body),
+    action &&
+      (action.href
+        ? h('a', { class: 'btn btn-primary', href: action.href }, action.label)
+        : h('button', { class: 'btn btn-primary', type: 'button', onclick: action.onclick }, action.label)),
+  );
+}
