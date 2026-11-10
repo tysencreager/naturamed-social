@@ -86,6 +86,7 @@ function putPart(url, blob, onProgress) {
     xhr.upload.onprogress = (event) => onProgress(event.loaded);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response);
+      else if (xhr.getResponseHeader('cf-mitigated') === 'challenge') reject(new Error('A security check interrupted the upload. Reload the page, then save again.'));
       else reject(new Error((xhr.response && xhr.response.error) || 'The upload was interrupted. Please try again.'));
     };
     xhr.onerror = () => reject(new Error('The upload was interrupted. Check your connection and try again.'));

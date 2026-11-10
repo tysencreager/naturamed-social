@@ -28,6 +28,12 @@ export async function api(path, { method = 'GET', body } = {}) {
   } catch {
     throw new ApiError(0, 'No connection. Check your internet and try again.');
   }
+  // The site's own firewall can step in front of a request with a browser check.
+  // Reloading lets the browser complete it; the guard stops a reload loop.
+  if (res.headers.get('cf-mitigated') === 'challenge') {
+    if (reloadForBrowserCheck()) await new Promise(() => {});
+    throw new ApiError(403, 'A security check is blocking this page. Wait a minute and reload, or try another connection.');
+  }
   let data = {};
   try {
     data = await res.json();
@@ -40,6 +46,20 @@ export async function api(path, { method = 'GET', body } = {}) {
     throw err;
   }
   return data;
+}
+
+const CHECK_KEY = 'nm-browser-check';
+
+function reloadForBrowserCheck() {
+  try {
+    const last = Number(sessionStorage.getItem(CHECK_KEY) || 0);
+    if (Date.now() - last < 60000) return false;
+    sessionStorage.setItem(CHECK_KEY, String(Date.now()));
+  } catch {
+    return false;
+  }
+  location.reload();
+  return true;
 }
 
 export async function refresh() {
