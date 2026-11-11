@@ -105,8 +105,8 @@ export function pillarsSection(ctx, batch) {
       'div',
       {},
       h('p', { class: 'eyebrow' }, 'The strategy'),
-      h('h2', { class: 'display display-sm', id: 'pillars-title' }, 'What we post about, ', h('em', {}, 'and why.')),
-      pillars.length > 0 && h('p', { class: 'lede' }, 'Every post belongs to one of these content pillars. Together they keep the feed useful, personal and consistent from month to month.'),
+      h('h2', { class: 'display display-sm', id: 'pillars-title' }, 'Pillars'),
+      pillars.length > 0 && h('p', { class: 'lede' }, 'These are the topics we rotate through each month. Every post falls under one of them.'),
     ),
     admin && pillars.length > 0 && h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => pillarsDialog(ctx) }, icon('pencil', 18), 'Edit pillars'),
   );
@@ -212,6 +212,7 @@ export function pillarsDialog(ctx, { startNew = false } = {}) {
         'div',
         { class: 'dialog-actions' },
         h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => paintForm(null) }, icon('plus', 18), 'Add a pillar'),
+        pillars.length > 0 && h('button', { class: 'btn btn-quiet', type: 'button', onclick: reloadDrafts }, 'Reload drafted wording'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-primary', type: 'button', onclick: () => dialog.close() }, 'Done'),
       ),
@@ -226,6 +227,22 @@ export function pillarsDialog(ctx, { startNew = false } = {}) {
       await api('pillars/order', { method: 'POST', body: { ids } });
       await reload();
     });
+  }
+
+  async function reloadDrafts() {
+    const ok = await confirmDialog({
+      title: 'Reload the drafted wording?',
+      body: 'Pillars that still have a drafted name get the latest drafted description, frequency and examples. Any edits you made to those are replaced. Pillars you renamed or added are left alone, and posts stay tagged.',
+      confirmLabel: 'Reload wording',
+    });
+    if (!ok) return;
+    try {
+      const result = await api('pillars/suggested', { method: 'POST', body: { refresh: true } });
+      toast(`Updated ${result.updated} ${plural(result.updated, 'pillar')}.`);
+    } catch (err) {
+      toast(err.message, { tone: 'warn' });
+    }
+    await reload();
   }
 
   async function remove(pillar) {

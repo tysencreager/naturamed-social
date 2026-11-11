@@ -213,6 +213,12 @@ try {
   await admin.getByRole('button', { name: 'Done' }).click();
   await admin.locator('.pillar').nth(2).getByText('About 2 posts a month').waitFor();
   check((await admin.locator('.pillar-name').nth(2).textContent()) === 'Timely topics', 'pillars can be edited and reordered');
+  check(await admin.getByRole('heading', { name: 'Pillars', exact: true }).isVisible(), 'the section is headed "Pillars"');
+  const before = (await state(team)).pillars;
+  await team.request.patch(`${BASE}/api/pillars/${before[0].id}`, { data: { purpose: 'My own wording.' }, headers: { origin: BASE } });
+  await team.request.post(`${BASE}/api/pillars/suggested`, { data: { refresh: true }, headers: { origin: BASE } });
+  const after = (await state(team)).pillars;
+  check(after[0].id === before[0].id && after[0].purpose.startsWith('The questions you hear from patients') && after.length === 5, 'the drafted wording can be reloaded in place without changing which pillar is which');
 
   await addPost(admin, {
     type: 'Carousel',
