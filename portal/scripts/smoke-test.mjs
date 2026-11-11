@@ -149,7 +149,7 @@ async function state(context) {
   return (await context.request.get(`${BASE}/api/state`)).json();
 }
 
-async function addPost(page, { type, title, caption, date, files, rows = files.length }) {
+async function addPost(page, { type, title, caption, date, files, rows = files.length, pillar }) {
   await page.getByRole('link', { name: /Add (the first )?post/ }).first().click();
   await page.getByRole('heading', { name: 'Add a post' }).waitFor();
   await page.getByRole('button', { name: type, exact: true }).click();
@@ -158,6 +158,7 @@ async function addPost(page, { type, title, caption, date, files, rows = files.l
   await page.locator('.file-row').nth(rows - 1).waitFor();
   await page.getByLabel('Caption').fill(caption);
   await page.getByLabel(/Planned date/).fill(date);
+  if (pillar) await page.getByLabel(/Content pillar/).selectOption({ label: pillar });
   return page;
 }
 
@@ -195,12 +196,31 @@ try {
   await admin.getByRole('button', { name: 'Create round' }).click();
   await admin.getByRole('heading', { name: 'No posts yet' }).waitFor();
 
+  // the strategy: start from the drafted pillars, then edit one
+  for (const p of (await state(team)).pillars) await team.request.delete(`${BASE}/api/pillars/${p.id}`, { headers: { origin: BASE } });
+  await admin.reload();
+  await admin.getByRole('heading', { name: 'No content pillars yet' }).waitFor();
+  await admin.getByRole('button', { name: 'Start with drafted pillars' }).click();
+  await admin.locator('.pillar').nth(4).waitFor();
+  check((await admin.locator('.pillar').count()) === 5, 'the team can start from five drafted content pillars');
+  await admin.getByRole('button', { name: 'Edit pillars' }).click();
+  await admin.locator('.pillar-editor .file-row').nth(1).getByRole('button', { name: 'Edit' }).click();
+  await admin.getByLabel('How often').fill('About 2 posts a month');
+  await admin.getByRole('button', { name: 'Save pillar' }).click();
+  await admin.getByRole('button', { name: 'Move Timely topics later' }).click();
+  await admin.locator('.pillar-editor .file-row').nth(2).getByText('Timely topics').waitFor();
+  await shot(admin, '02a-team-pillar-editor');
+  await admin.getByRole('button', { name: 'Done' }).click();
+  await admin.locator('.pillar').nth(2).getByText('About 2 posts a month').waitFor();
+  check((await admin.locator('.pillar-name').nth(2).textContent()) === 'Timely topics', 'pillars can be edited and reordered');
+
   await addPost(admin, {
     type: 'Carousel',
     title: 'How much water do you actually need?',
     caption: 'How much water do you actually need? It depends on your day.\n\n1️⃣ Start with the baseline: about 11.5 cups of total water a day for most women.\n2️⃣ Add more when you sweat, when it is hot, or when you are sick.\n3️⃣ More is not always better.\n\nSave this for the next hot day, and share it with your workout buddy.\n\nThis is for education only and is not medical advice. Talk with your provider.\n\n#functionalmedicine #womenshealth #hydration #maitlandfl',
     date: '2026-11-17',
     files: fx.slides,
+    pillar: 'Clear answers',
   });
   await shot(admin, '02-team-editor', { fullPage: true });
   await admin.getByRole('button', { name: 'Add to round' }).click();
@@ -215,6 +235,7 @@ try {
     date: '2026-11-19',
     files: [fx.reel, fx.cover], // the video and its cover chosen together
     rows: 1,
+    pillar: 'Clear answers',
   });
   await admin.locator('.cover-row', { hasText: 'crash-reel-cover.jpg' }).waitFor();
   check((await admin.locator('.file-row').count()) === 1, 'a reel takes the video and a cover image in one go');
@@ -228,6 +249,7 @@ try {
     caption: 'How much iodine do you need in a day? For most adults, 150 mcg.\n\nThis is for education only and is not medical advice. Talk with your provider.\n\n#thyroidhealth #functionalmedicine #womenshealth',
     date: '2026-11-21',
     files: [fx.static],
+    pillar: 'How care works here',
   });
   await admin.getByRole('button', { name: 'Add to round' }).click();
   await admin.locator('.post-view').waitFor({ timeout: 60000 });
@@ -237,6 +259,7 @@ try {
   let s = await state(team);
   const round = s.batches[0];
   check(round.posts.length === 3 && round.posts.every((p) => !p.hidden), 'three posts saved and visible to the team');
+  check(s.pillars.length === 5 && round.posts.every((p) => s.pillars.some((pl) => pl.id === p.pillar_id)), 'each post is tagged with a content pillar');
   const reel = round.posts.find((p) => p.type === 'reel');
   check(reel.media[0].kind === 'video' && reel.media[0].duration > 8, 'reel has a video and a duration');
   check(reel.media[0].custom_cover && reel.media[0].poster.includes('/cover-'), 'the uploaded image is saved as the reel cover');
@@ -255,6 +278,7 @@ try {
   await client.getByRole('heading', { name: 'Nothing to review right now.' }).waitFor();
   check(true, 'the client sees nothing until the round is shared');
   check((await phone.request.post(`${BASE}/api/batches`, { data: { title: 'x' }, headers: { origin: BASE } })).status() === 403, 'the client passcode cannot create or upload');
+  check((await phone.request.post(`${BASE}/api/pillars`, { data: { name: 'x' }, headers: { origin: BASE } })).status() === 403, 'or change the content pillars');
   const anon = await browser.newContext();
   check((await anon.request.get(`${BASE}${reel.media[0].url}`)).status() === 401, 'media is not reachable without signing in');
   await anon.close();
@@ -268,6 +292,11 @@ try {
   console.log('Client: review on a phone-sized screen');
   await client.reload();
   await client.getByRole('heading', { name: /Three posts are ready/ }).waitFor();
+  check((await client.locator('.cal-week').count()) === 1 && (await client.locator('.cal-day').count()) === 7, 'the client sees the posts laid out on one Monday to Sunday week');
+  check((await client.locator('.cal-post').count()) === 3 && (await client.locator('.cal-day.is-empty').count()) === 4, 'with three posting days and four rest days');
+  check((await client.locator('.cal-day').nth(1).locator('.cal-post').getAttribute('aria-label')).startsWith('Tue 17: How much water'), 'each post sits on its planned day');
+  check((await client.locator('.pillar').count()) === 5 && (await client.getByRole('button', { name: 'Edit pillars' }).count()) === 0, 'and reads the five pillars, with no way to edit them');
+  check((await client.locator('.post-card .pillar-chip').count()) === 3, 'post cards carry their pillar tag');
   await shot(client, '04-client-home-phone', { fullPage: true });
   await client.getByRole('link', { name: 'Start reviewing' }).click();
   await client.locator('.post-view').waitFor();
@@ -345,6 +374,9 @@ try {
   await wide.getByRole('tab', { name: 'Posts' }).click();
   await wide.locator('.post-card').nth(2).waitFor();
   await shot(wide, '11-client-home-desktop', { fullPage: true });
+  await wide.locator('.cal-day').nth(3).locator('.cal-post').click();
+  await wide.locator('.post-view .reel').waitFor();
+  check(await wide.locator('.post-meta .pillar-chip', { hasText: 'Clear answers' }).isVisible(), 'a calendar tile opens its post, which shows the pillar');
   await wide.goto(`${BASE}/#/post/${carousel.id}`);
   await wide.locator('.post-view').waitFor();
   await wide.getByRole('button', { name: 'Slide 3', exact: true }).click();

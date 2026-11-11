@@ -4,6 +4,7 @@ import { CONFIG } from './config.js';
 import { api, store, isAdmin, findBatch, visiblePosts, tally } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, numberWord, plural } from './dom.js';
 import { postCard, profileGrid, progressMeter, pill, field, notice } from './ui.js';
+import { weekCalendar, pillarsSection } from './plan.js';
 
 const VIEW_KEY = 'nm-review-view';
 
@@ -217,8 +218,10 @@ export async function roundView(ctx, batchId) {
     head,
     draftBanner,
     noteBlock,
+    weekCalendar(posts),
     t.total > 0 && h('div', { class: 'round-bar' }, progressMeter(batch), tabs),
     body,
+    pillarsSection(ctx, batch),
     others &&
       others.length > 0 &&
       h(

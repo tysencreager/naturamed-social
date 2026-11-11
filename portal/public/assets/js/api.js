@@ -11,6 +11,7 @@ export class ApiError extends Error {
 export const store = {
   role: null, // 'client' | 'admin'
   batches: [],
+  pillars: [],
 };
 
 let onSignedOut = () => {};
@@ -66,10 +67,13 @@ export async function refresh() {
   const data = await api('state');
   store.role = data.role;
   store.batches = data.batches;
+  store.pillars = data.pillars || [];
   return store;
 }
 
 export const isAdmin = () => store.role === 'admin';
+
+export const findPillar = (id) => store.pillars.find((p) => p.id === id) || null;
 
 export function findBatch(id) {
   return store.batches.find((b) => b.id === id) || null;

@@ -61,6 +61,20 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS media_post ON media (post_id)`,
   `CREATE INDEX IF NOT EXISTS notes_post ON notes (post_id)`,
   `CREATE INDEX IF NOT EXISTS attempts_ip ON login_attempts (ip, at)`,
+  `CREATE TABLE IF NOT EXISTS pillars (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT '',
+    frequency TEXT NOT NULL DEFAULT '',
+    examples TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
+  // Kept as its own table so tagging posts needs no change to the posts table.
+  `CREATE TABLE IF NOT EXISTS post_pillars (
+    post_id TEXT PRIMARY KEY,
+    pillar_id TEXT NOT NULL
+  )`,
 ];
 
 let ready = null;

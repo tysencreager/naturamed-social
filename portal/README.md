@@ -19,6 +19,8 @@ There is no build step. Everything in `public/` is served as it is.
   scrub bar, and tapping a note jumps back to that slide or second.
 - She can rewrite the caption herself and send it as a suggestion.
 - A progress bar shows what is left, and a "Profile grid" view shows how the posts sit together.
+- A calendar strip shows the posts on the days they are planned, and a "What we post about, and why"
+  section explains the content pillars. Both are read only for her.
 
 **For Tysen (team passcode)**
 
@@ -27,6 +29,7 @@ There is no build step. Everything in `public/` is served as it is.
   Reels take a designed cover image alongside the video; without one, a frame from the video is used.
 - See every note in one place, mark notes done, and apply a suggested caption with one click.
 - Send a revised version: the post goes back to "ready for review" as version 2, and earlier notes are settled.
+- Set the content pillars once (start from a drafted set or write your own), then tag each post with one.
 - "Copy invite" writes the text message for you.
 - Optional: get a ping (Zapier, Slack, email through a webhook) whenever Karolina approves or leaves a note.
 
@@ -85,6 +88,8 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
      Add the cover image at the same time (choose or drop both together, or use "Add cover").
      Karolina gets a Video / Cover switch so she can look at the cover on its own.
    - Static: one image. iPhone HEIC photos need exporting as JPG first.
+   - Give each post a planned date and a content pillar. Posts with dates appear on the calendar strip,
+     one row per week, Monday to Sunday.
 3. **Share with Karolina**, then **Copy invite** and text or email it to her. Send the passcode
    separately the first time. She stays signed in for 30 days.
 4. When she asks for edits: open the post, **Edit and send revision**, swap the files or fix the
@@ -160,6 +165,8 @@ portal/
     api.js                rounds, posts, notes, decisions, chunked uploads
     media.js              streams files from R2 with byte ranges (needed for video on iPhone)
     auth.js               passcodes, signed session cookie, sign-in throttle
+    pillars.js            content pillars, and the drafted starting set
+    types.js              accepted file types
     schema.js             database tables, created automatically
   scripts/smoke-test.mjs  the end-to-end check
 ```

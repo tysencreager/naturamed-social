@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js';
 import { h, icon, fmtDay, fmtClock, plural } from './dom.js';
-import { isAdmin, tally } from './api.js';
+import { isAdmin, tally, findPillar } from './api.js';
 import { thumbFor } from './viewer.js';
 
 export const TYPES = {
@@ -38,6 +38,11 @@ export function typeDetail(post) {
   return 'Static post';
 }
 
+export function pillarChip(post) {
+  const pillar = findPillar(post.pillar_id);
+  return pillar ? h('span', { class: 'pillar-chip' }, pillar.name) : null;
+}
+
 export const openNotes = (post) => post.notes.filter((n) => n.kind !== 'version' && n.kind !== 'approve' && !n.resolved);
 
 /* ---------- post card ---------- */
@@ -62,6 +67,7 @@ export function postCard(post) {
         'div',
         { class: 'post-card-foot' },
         statusPill(post),
+        pillarChip(post),
         notes > 0 && h('span', { class: 'note-count' }, icon('message', 15), `${notes} ${plural(notes, 'note')}`),
       ),
     ),
