@@ -3,6 +3,7 @@
 
 import { readSession } from './auth.js';
 import { missingSetup } from './util.js';
+import { describeKey } from './types.js';
 
 export async function handleMedia(context) {
   const { request, env, params } = context;
@@ -29,7 +30,7 @@ export async function handleMedia(context) {
   if (!object) return new Response('Not found', { status: 404 });
 
   const headers = new Headers({
-    'content-type': object.httpMetadata?.contentType || 'application/octet-stream',
+    'content-type': describeKey(key)?.contentType || object.httpMetadata?.contentType || 'application/octet-stream',
     'accept-ranges': 'bytes',
     'cache-control': 'private, max-age=31536000, immutable',
     'x-content-type-options': 'nosniff',

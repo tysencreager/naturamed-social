@@ -2,22 +2,12 @@
 
 import { ensureSchema } from './schema.js';
 import { checkThrottle, clearCookie, readSession, requireSession, roleForPasscode, sessionCookie } from './auth.js';
+import { MEDIA_TYPES, describeKey } from './types.js';
 import { HttpError, checkOrigin, dateOrNull, json, missingSetup, newId, now, readJson, text } from './util.js';
 
 const POST_TYPES = ['reel', 'carousel', 'static'];
 const PLATFORMS = ['instagram', 'facebook'];
 
-// Upload rules. Anything not listed here is refused.
-const MEDIA_TYPES = {
-  'image/jpeg': { ext: 'jpg', kind: 'image' },
-  'image/png': { ext: 'png', kind: 'image' },
-  'image/webp': { ext: 'webp', kind: 'image' },
-  'image/gif': { ext: 'gif', kind: 'image' },
-  'video/mp4': { ext: 'mp4', kind: 'video' },
-  'video/x-m4v': { ext: 'm4v', kind: 'video', serveAs: 'video/mp4' },
-  'video/quicktime': { ext: 'mov', kind: 'video' },
-  'video/webm': { ext: 'webm', kind: 'video' },
-};
 const PART_SIZE = 8 * 1024 * 1024; // R2 needs 5 MiB or more per part (except the last)
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
@@ -153,13 +143,15 @@ async function loadState(env, role) {
 }
 
 function publicMedia(m) {
+  // The stored name is the authority, which also corrects rows saved before that was the rule.
+  const info = describeKey(m.r2_key);
   return {
     id: m.id,
-    kind: m.kind,
+    kind: info ? info.kind : m.kind,
     url: `/media/${m.r2_key}`,
     poster: m.poster_key ? `/media/${m.poster_key}` : null,
     custom_cover: !!m.poster_key && m.poster_key.includes('/cover-'),
-    content_type: m.content_type,
+    content_type: info ? info.contentType : m.content_type,
     size: m.size,
     width: m.width,
     height: m.height,
@@ -534,8 +526,14 @@ async function completeUpload(env, request) {
   const object = await upload.complete(
     body.parts.map((p) => ({ partNumber: Number(p.partNumber), etag: String(p.etag) })).sort((x, y) => x.partNumber - y.partNumber),
   );
-  const contentType = object.httpMetadata?.contentType || 'application/octet-stream';
-  const kind = contentType.startsWith('video/') ? 'video' : 'image';
+  // Decide what the file is from the name we gave it, not from what storage reports back.
+  const info = describeKey(body.key);
+  if (!info) {
+    await env.MEDIA.delete(body.key);
+    throw new HttpError(400, 'That upload could not be finished.');
+  }
+  const { kind, contentType } = info;
+  const size = Number.isFinite(object?.size) ? object.size : ((await env.MEDIA.head(body.key))?.size ?? 0);
   const dim = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
 
   if (body.purpose === 'poster') {
@@ -556,7 +554,7 @@ async function completeUpload(env, request) {
     `INSERT INTO media (id, post_id, kind, r2_key, content_type, size, width, height, duration, position, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, post.id, kind, body.key, contentType, object.size, dim(body.width), dim(body.height), duration, position.p, now())
+    .bind(id, post.id, kind, body.key, contentType, size, dim(body.width), dim(body.height), duration, position.p, now())
     .run();
   return json({ id, kind, url: `/media/${body.key}` }, 201);
 }
