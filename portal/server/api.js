@@ -3,6 +3,7 @@
 import { ensureSchema } from './schema.js';
 import { checkThrottle, clearCookie, readSession, requireSession, roleForPasscode, sessionCookie } from './auth.js';
 import { MEDIA_TYPES, describeKey } from './types.js';
+import { PILLAR_QUERY, addSuggestedPillars, createPillar, deletePillar, orderPillars, pillarTagStatement, publicPillar, updatePillar } from './pillars.js';
 import { HttpError, checkOrigin, dateOrNull, json, missingSetup, newId, now, readJson, text } from './util.js';
 
 const POST_TYPES = ['reel', 'carousel', 'static'];
@@ -58,6 +59,11 @@ async function route(context) {
   // Team only
   const admin = () => requireSession(env, request, 'admin');
   if (is('PATCH', 'notes', '*')) return (await admin(), resolveNote(env, request, b));
+  if (is('POST', 'pillars')) return (await admin(), createPillar(env, request));
+  if (is('POST', 'pillars', 'suggested')) return (await admin(), addSuggestedPillars(env));
+  if (is('POST', 'pillars', 'order')) return (await admin(), orderPillars(env, request));
+  if (is('PATCH', 'pillars', '*')) return (await admin(), updatePillar(env, request, b));
+  if (is('DELETE', 'pillars', '*')) return (await admin(), deletePillar(env, b));
   if (is('POST', 'batches')) return (await admin(), createBatch(env, request));
   if (is('PATCH', 'batches', '*')) return (await admin(), updateBatch(env, request, b));
   if (is('DELETE', 'batches', '*')) return (await admin(), deleteBatch(env, b));
@@ -92,18 +98,22 @@ async function login(env, request) {
 /* ---------- reading ---------- */
 
 async function loadState(env, role) {
-  const [batches, posts, media, notes] = (
+  const [batches, posts, media, notes, pillars, tags] = (
     await env.DB.batch([
       env.DB.prepare('SELECT * FROM batches ORDER BY created_at DESC'),
       env.DB.prepare('SELECT * FROM posts ORDER BY scheduled_for IS NULL, scheduled_for, created_at'),
       env.DB.prepare('SELECT * FROM media ORDER BY position, created_at'),
       env.DB.prepare('SELECT * FROM notes ORDER BY created_at'),
+      env.DB.prepare(PILLAR_QUERY),
+      env.DB.prepare('SELECT * FROM post_pillars'),
     ])
   ).map((r) => r.results);
 
   const isAdmin = role === 'admin';
   const mediaByPost = groupBy(media, 'post_id');
   const notesByPost = groupBy(notes, 'post_id');
+  const pillarIds = new Set(pillars.map((p) => p.id));
+  const pillarByPost = new Map(tags.filter((t) => pillarIds.has(t.pillar_id)).map((t) => [t.post_id, t.pillar_id]));
   const postsByBatch = groupBy(
     posts.filter((p) => isAdmin || !p.hidden),
     'batch_id',
@@ -111,6 +121,7 @@ async function loadState(env, role) {
 
   return {
     role,
+    pillars: pillars.map(publicPillar),
     batches: batches
       .filter((batch) => isAdmin || batch.status === 'shared')
       .map((batch) => ({
@@ -129,6 +140,7 @@ async function loadState(env, role) {
           caption: post.caption,
           platforms: post.platforms ? post.platforms.split(',') : [],
           scheduled_for: post.scheduled_for,
+          pillar_id: pillarByPost.get(post.id) || null,
           status: post.status,
           version: post.version,
           hidden: !!post.hidden,
@@ -393,6 +405,7 @@ async function createPost(env, request) {
       ts,
     )
     .run();
+  if (body.pillar_id) await (await pillarTagStatement(env, id, body.pillar_id)).run();
   return json({ id }, 201);
 }
 
@@ -415,6 +428,7 @@ async function updatePost(env, request, id) {
     if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel or static post.');
     next.type = body.type;
   }
+  if ('pillar_id' in body) statements.push(await pillarTagStatement(env, id, body.pillar_id));
   if (Array.isArray(body.media_order)) {
     body.media_order.slice(0, 100).forEach((mediaId, index) => {
       statements.push(env.DB.prepare('UPDATE media SET position = ? WHERE id = ? AND post_id = ?').bind(index, String(mediaId), id));
@@ -453,6 +467,7 @@ async function removePost(env, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM media WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notes WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_pillars WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
 }

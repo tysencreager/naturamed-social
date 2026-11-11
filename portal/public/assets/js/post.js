@@ -4,7 +4,7 @@
 import { CONFIG } from './config.js';
 import { api, refresh, isAdmin, findPost } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, fmtClock, plural } from './dom.js';
-import { statusPill, typeDetail, platformText, notice } from './ui.js';
+import { statusPill, pillarChip, typeDetail, platformText, notice } from './ui.js';
 import { createCarousel, createReelPlayer, ratioOf } from './viewer.js';
 
 const names = { client: CONFIG.clientName, team: CONFIG.teamName };
@@ -191,6 +191,7 @@ export async function postView(ctx, postId) {
         'div',
         { class: 'post-meta' },
         statusPill(post),
+        pillarChip(post),
         post.version > 1 && h('span', { class: 'meta-item' }, `Version ${post.version}`),
         post.scheduled_for && h('span', { class: 'meta-item' }, icon('calendar', 16), `Planned for ${fmtDay(post.scheduled_for)}`),
       ),

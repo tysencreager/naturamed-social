@@ -1,7 +1,7 @@
 // Team only: create or edit a post and upload its files.
 
 import { CONFIG } from './config.js';
-import { api, isAdmin, findPost, findBatch } from './api.js';
+import { api, store, isAdmin, findPost, findBatch } from './api.js';
 import { h, fill, icon, toast, fmtBytes, fmtClock, plural } from './dom.js';
 import { TYPES, field, notice } from './ui.js';
 
@@ -149,6 +149,15 @@ export async function editorView(ctx, { batchId, postId }) {
     const box = h('input', { type: 'checkbox', value: name, checked: post ? post.platforms.includes(name) : true });
     return { name, box, el: h('label', { class: 'check' }, box, h('span', {}, name === 'instagram' ? 'Instagram' : 'Facebook')) };
   });
+
+  const pillar = h(
+    'select',
+    { class: 'input' },
+    h('option', { value: '' }, store.pillars.length ? 'No pillar' : 'No pillars set up yet'),
+    store.pillars.map((p) => h('option', { value: p.id }, p.name)),
+  );
+  pillar.value = post && post.pillar_id ? post.pillar_id : '';
+  pillar.disabled = store.pillars.length === 0;
 
   const paintCount = () => {
     const tags = (caption.value.match(/#[\p{L}\p{N}_]+/gu) || []).length;
@@ -410,6 +419,7 @@ export async function editorView(ctx, { batchId, postId }) {
         caption: caption.value,
         scheduled_for: date.value || null,
         platforms: platforms.filter((p) => p.box.checked).map((p) => p.name),
+        pillar_id: pillar.value || null,
       };
       setProgress(0, 'Saving…');
       if (savedId) await api(`posts/${savedId}`, { method: 'PATCH', body: fields });
@@ -505,6 +515,7 @@ export async function editorView(ctx, { batchId, postId }) {
         field('Planned date', date, { optional: true }),
         h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Platforms'), h('div', { class: 'checks' }, platforms.map((p) => p.el))),
       ),
+      field('Content pillar', pillar, { optional: true, hint: store.pillars.length ? `Shown to ${CONFIG.clientName} as a tag on the post and on the calendar.` : 'Add pillars from the round page first, then tag posts here.' }),
       reviseBox,
       error,
       progress,
