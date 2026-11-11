@@ -429,9 +429,9 @@ export async function editorView(ctx, { batchId, postId }) {
         doneBytes += item.file.size;
         // Keep the server copy so a retry after a later failure does not upload it twice.
         const posterBlob = item.posterBlob;
-        item.media = { id: media.id, kind: media.kind, url: media.url, poster: item.preview, size: item.file.size, width: item.width, height: item.height, duration: item.duration };
+        item.media = { id: media.id, kind: item.kind, url: media.url, poster: item.preview, size: item.file.size, width: item.width, height: item.height, duration: item.duration };
         delete item.file;
-        if (media.kind === 'video' && posterBlob && !(type === 'reel' && cover)) {
+        if (item.kind === 'video' && posterBlob && !(type === 'reel' && cover)) {
           await uploadFile(id, posterBlob, 'image/jpeg', { purpose: 'poster', media_id: media.id }, () => {}).catch(() => {});
         }
       }
@@ -439,6 +439,7 @@ export async function editorView(ctx, { batchId, postId }) {
       if (type === 'reel' && cover) {
         setProgress(1, 'Uploading cover…');
         const video = items.find((item) => kindOf(item) === 'video');
+        if (!video || !video.media) throw new Error('The video did not finish uploading, so the cover has nothing to attach to.');
         await uploadFile(id, cover.file, cover.file.type, { purpose: 'poster', custom: true, media_id: video.media.id }, () => {});
         video.media.poster = cover.preview;
         video.media.custom_cover = true;
