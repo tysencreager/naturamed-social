@@ -19,8 +19,8 @@ There is no build step. Everything in `public/` is served as it is.
   scrub bar, and tapping a note jumps back to that slide or second.
 - She can rewrite the caption herself and send it as a suggestion.
 - A progress bar shows what is left, and a "Profile grid" view shows how the posts sit together.
-- A calendar strip shows the posts on the days they are planned, and a "What we post about, and why"
-  section explains the content pillars. Both are read only for her.
+- A calendar strip shows the posts on the days they are planned, and a "Pillars" section explains
+  the content pillars. Both are read only for her.
 
 **For Tysen (team passcode)**
 

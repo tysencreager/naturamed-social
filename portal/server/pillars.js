@@ -11,14 +11,14 @@ export const SUGGESTED_PILLARS = [
   {
     name: 'Clear answers',
     purpose:
-      'The questions women actually ask, answered the way Dr. Skrzypek would in the exam room: plain language, real numbers and a named source. This is the backbone of the feed, and the kind of post people save and share.',
+      "The questions you hear from patients all the time, answered the way you'd explain them in the exam room. One question per post, with a number and where it comes from.",
     frequency: '1 to 2 posts a week',
     examples: ['How much water do you actually need?', 'How much iodine do you need in a day?', 'Is your 2 p.m. crash normal?'],
   },
   {
     name: 'Timely topics',
     purpose:
-      'What people are hearing about right now, checked against the evidence. Seasonal questions, awareness months and trends from social media, each with a calm, physician-led take.',
+      'Posts tied to something happening right now, like a health trend going around on social media or an awareness month. You weigh in with what the evidence says.',
     frequency: '2 to 3 posts a month',
     examples: [
       'The wellness trend everyone is asking about, explained',
@@ -29,23 +29,23 @@ export const SUGGESTED_PILLARS = [
   {
     name: 'How care works here',
     purpose:
-      'What physician-led functional medicine looks like at NaturaMed, so a first visit feels familiar before someone books: test, then decide, and leave with a written plan.',
+      "Posts that walk people through being a patient at NaturaMed, starting with what happens at a first visit. Someone thinking about booking should already know how testing works and that they'll leave with a written plan.",
     frequency: '2 to 3 posts a month',
     examples: ['What happens at a first visit', 'What "test, then decide" means', 'Acupuncture at NaturaMed with Katarzyna Rusnak, AP'],
   },
   {
     name: 'Meet your care team',
     purpose:
-      'The people behind the practice. Faces, credentials and the reasons they do this work, so the feed feels like a real clinic in Maitland and not a logo.',
+      "Posts that introduce you, Katarzyna and the rest of the team, including your training and why you practice the way you do. People want to know who they'll be seeing before they come in.",
     frequency: 'About 2 posts a month',
     examples: ['Why I practice this way: Karolina Skrzypek, MD, MBA, ABOIM', 'Meet your Nurse Care Coordinator', 'A morning at the Maitland clinic'],
   },
   {
     name: 'Patient stories',
     purpose:
-      "Real experiences in patients' own words, shared only with written permission. They describe what care was like, never a promised result.",
+      'Patients talking about their experience at NaturaMed in their own words. We only share these with their written permission, and we keep them to what the care was like so nothing reads as a promised result.',
     frequency: '1 to 2 posts a month, as stories come in',
-    examples: ['A patient on what it meant to be listened to', 'What I wish I had known sooner', 'Why one patient wanted a written plan'],
+    examples: ['A patient describes a first visit', 'What I wish I had known sooner', 'Why one patient wanted a written plan'],
   },
 ];
 
@@ -110,10 +110,22 @@ export async function createPillar(env, request) {
   return json({ id: row.id }, 201);
 }
 
-// Loads the starting set, only when there are no pillars yet.
-export async function addSuggestedPillars(env) {
-  const existing = await env.DB.prepare('SELECT COUNT(*) AS n FROM pillars').first();
-  if (existing?.n) throw new HttpError(400, 'There are pillars already. Edit those, or delete them first.');
+// Loads the starting set when there are no pillars yet. With { refresh: true } it
+// instead rewrites the wording of existing pillars that share a name with the
+// starting set, keeping their ids so posts stay tagged.
+export async function addSuggestedPillars(env, request) {
+  const body = (request.headers.get('content-type') || '').includes('application/json') ? await readJson(request) : {};
+  const existing = (await env.DB.prepare('SELECT id, name FROM pillars').all()).results;
+  if (body.refresh) {
+    const idByName = new Map(existing.map((p) => [p.name.trim().toLowerCase(), p.id]));
+    const statements = SUGGESTED_PILLARS.filter((p) => idByName.has(p.name.toLowerCase())).map((p) =>
+      env.DB.prepare('UPDATE pillars SET purpose = ?, frequency = ?, examples = ? WHERE id = ?').bind(p.purpose, p.frequency, p.examples.join('\n'), idByName.get(p.name.toLowerCase())),
+    );
+    if (!statements.length) throw new HttpError(400, 'None of your pillars share a name with the drafted set, so there is nothing to reload.');
+    await env.DB.batch(statements);
+    return json({ ok: true, updated: statements.length });
+  }
+  if (existing.length) throw new HttpError(400, 'There are pillars already. Edit those, or delete them first.');
   await env.DB.batch(SUGGESTED_PILLARS.map((p, i) => insert(env, { ...p, examples: p.examples.join('\n') }, i).statement));
   return json({ ok: true }, 201);
 }

@@ -60,7 +60,7 @@ async function route(context) {
   const admin = () => requireSession(env, request, 'admin');
   if (is('PATCH', 'notes', '*')) return (await admin(), resolveNote(env, request, b));
   if (is('POST', 'pillars')) return (await admin(), createPillar(env, request));
-  if (is('POST', 'pillars', 'suggested')) return (await admin(), addSuggestedPillars(env));
+  if (is('POST', 'pillars', 'suggested')) return (await admin(), addSuggestedPillars(env, request));
   if (is('POST', 'pillars', 'order')) return (await admin(), orderPillars(env, request));
   if (is('PATCH', 'pillars', '*')) return (await admin(), updatePillar(env, request, b));
   if (is('DELETE', 'pillars', '*')) return (await admin(), deletePillar(env, b));
