@@ -188,6 +188,7 @@ export function createReelPlayer(media, { label = 'Reel' } = {}) {
     el,
     controls,
     getTime: () => video.currentTime || 0,
+    pause: () => video.pause(),
     seek(t) {
       el.classList.add('has-started');
       video.pause();
