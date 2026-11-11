@@ -39,6 +39,34 @@ export async function postView(ctx, postId) {
   const ratio = Math.min(1.91, Math.max(0.5, ratioOf(post.media[0], isReel ? 9 / 16 : 4 / 5)));
   mediaBox.style.setProperty('--ratio', String(ratio));
 
+  // A designed reel cover can be looked at on its own, next to the video.
+  const hasCover = !!(player && reelMedia.custom_cover && reelMedia.poster);
+  let coverView = null;
+  let coverTabs = null;
+  let coverOn = false;
+  let showCover = () => {};
+  if (hasCover) {
+    coverView = h('div', { class: 'reel-cover', hidden: true }, h('img', { src: reelMedia.poster, alt: `Cover image for ${post.title}` }));
+    mediaBox.append(coverView);
+    const tabs = [
+      ['video', 'Video'],
+      ['cover', 'Cover'],
+    ].map(([value, label]) => h('button', { class: 'segmented-btn', type: 'button', dataset: { value }, onclick: () => (showCover(value === 'cover'), paintPin()) }, label));
+    coverTabs = h('div', { class: 'segmented segmented-sm', role: 'group', 'aria-label': 'Show the video or its cover' }, tabs);
+    showCover = (on) => {
+      coverOn = on;
+      if (on) player.pause();
+      coverView.hidden = !on;
+      player.controls.hidden = on;
+      tabs.forEach((btn) => {
+        const active = (btn.dataset.value === 'cover') === on;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    };
+    showCover(false);
+  }
+
   const frameCaption = h('div', { class: 'frame-caption' });
   const frame = h(
     'div',
@@ -48,7 +76,7 @@ export async function postView(ctx, postId) {
       { class: 'frame-head' },
       h('span', { class: 'avatar' }, h('img', { src: '/assets/brand/NM_MONO_SKY_RGB.png', alt: '' })),
       h('span', { class: 'frame-handle' }, CONFIG.handle),
-      carousel && carousel.counter ? carousel.counter : h('span', { class: 'frame-tag' }, 'Preview'),
+      carousel && carousel.counter ? carousel.counter : coverTabs || h('span', { class: 'frame-tag' }, 'Preview'),
     ),
     mediaBox,
     player && player.controls,
@@ -65,6 +93,7 @@ export async function postView(ctx, postId) {
 
   function currentAnchor() {
     if (player) {
+      if (coverOn) return null; // a note written while looking at the cover is not tied to a second of video
       const t = player.getTime();
       return t >= 1 ? { timecode: Math.round(t * 10) / 10, label: `At ${fmtClock(t)}` } : null;
     }
@@ -287,7 +316,7 @@ export async function postView(ctx, postId) {
 
   function anchorChip(note) {
     if (note.timecode != null && player) {
-      return h('button', { class: 'anchor-chip', type: 'button', onclick: () => (player.seek(note.timecode), frame.scrollIntoView({ block: 'nearest', behavior: 'smooth' })) }, icon('clock', 13), fmtClock(note.timecode));
+      return h('button', { class: 'anchor-chip', type: 'button', onclick: () => (hasCover && showCover(false), player.seek(note.timecode), frame.scrollIntoView({ block: 'nearest', behavior: 'smooth' })) }, icon('clock', 13), fmtClock(note.timecode));
     }
     if (note.media_id && carousel) {
       const index = post.media.findIndex((m) => m.id === note.media_id);

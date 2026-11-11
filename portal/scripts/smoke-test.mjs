@@ -14,7 +14,7 @@
 
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -118,6 +118,8 @@ async function makeFixtures(browser) {
   out.revised = await shoot(REVISED_SLIDE, 'water-03-v2.jpg');
   out.static = await shoot(STATIC, 'iodine-01.png');
   for (const [i, html] of REEL_FRAMES.entries()) out.frames.push(await shoot(html, `frame-${i}.png`));
+  out.cover = await shoot(REEL_FRAMES[0], 'crash-reel-cover.jpg');
+  out.cover2 = await shoot(REEL_FRAMES[2], 'crash-reel-cover-v2.jpg');
   await page.close();
   out.reel = join(dir, 'crash-reel.mp4');
   execFileSync(
@@ -147,13 +149,13 @@ async function state(context) {
   return (await context.request.get(`${BASE}/api/state`)).json();
 }
 
-async function addPost(page, { type, title, caption, date, files }) {
+async function addPost(page, { type, title, caption, date, files, rows = files.length }) {
   await page.getByRole('link', { name: /Add (the first )?post/ }).first().click();
   await page.getByRole('heading', { name: 'Add a post' }).waitFor();
   await page.getByRole('button', { name: type, exact: true }).click();
   await page.getByLabel('Post name').fill(title);
   await page.locator('#file-input').setInputFiles(files);
-  await page.locator('.file-row').nth(files.length - 1).waitFor();
+  await page.locator('.file-row').nth(rows - 1).waitFor();
   await page.getByLabel('Caption').fill(caption);
   await page.getByLabel(/Planned date/).fill(date);
   return page;
@@ -211,8 +213,11 @@ try {
     title: 'Is your 2 p.m. crash normal?',
     caption: 'That 2 p.m. crash is common. It is not always "normal."\n\nHere is what I look at first with patients.\n\nThis is for education only and is not medical advice. Talk with your provider.\n\n#functionalmedicine #womenshealth #hormonehealth',
     date: '2026-11-19',
-    files: [fx.reel],
+    files: [fx.reel, fx.cover], // the video and its cover chosen together
+    rows: 1,
   });
+  await admin.locator('.cover-row', { hasText: 'crash-reel-cover.jpg' }).waitFor();
+  check((await admin.locator('.file-row').count()) === 1, 'a reel takes the video and a cover image in one go');
   await admin.getByRole('button', { name: 'Add to round' }).click();
   await admin.locator('.post-view .reel').waitFor({ timeout: 60000 });
   await admin.locator('.back-link').click();
@@ -233,7 +238,10 @@ try {
   const round = s.batches[0];
   check(round.posts.length === 3 && round.posts.every((p) => !p.hidden), 'three posts saved and visible to the team');
   const reel = round.posts.find((p) => p.type === 'reel');
-  check(reel.media[0].kind === 'video' && reel.media[0].poster && reel.media[0].duration > 8, 'reel has a video, a cover frame and a duration');
+  check(reel.media[0].kind === 'video' && reel.media[0].duration > 8, 'reel has a video and a duration');
+  check(reel.media[0].custom_cover && reel.media[0].poster.includes('/cover-'), 'the uploaded image is saved as the reel cover');
+  const coverFile = await team.request.get(`${BASE}${reel.media[0].poster}`);
+  check(coverFile.status() === 200 && Number(coverFile.headers()['content-length']) === statSync(fx.cover).size, 'the cover file is the one that was uploaded, not a video frame');
   const media = await team.request.get(`${BASE}${reel.media[0].url}`, { headers: { range: 'bytes=0-1023' } });
   check(media.status() === 206 && media.headers()['content-range'].startsWith('bytes 0-1023/'), 'video streams with byte ranges (needed by Safari on iPhone)');
 
@@ -285,6 +293,11 @@ try {
   // reel: play, pause, pin a note to the timestamp
   await client.getByRole('link', { name: /Next to review/ }).click();
   await client.locator('.reel').waitFor();
+  await client.getByRole('button', { name: 'Cover', exact: true }).click();
+  check((await client.locator('.reel-cover').isVisible()) && !(await client.locator('.reel-controls').isVisible()), 'the client can look at the reel cover on its own');
+  await shot(client, '07b-client-reel-cover-phone');
+  await client.getByRole('button', { name: 'Video', exact: true }).click();
+  check(!(await client.locator('.reel-cover').isVisible()), 'and switch back to the video');
   await client.getByRole('button', { name: 'Play' }).first().click();
   await client.waitForFunction(() => document.querySelector('.reel video').currentTime > 3.2, null, { timeout: 20000 });
   await client.evaluate(() => document.querySelector('.reel video').pause());
@@ -368,6 +381,20 @@ try {
   check(v2.caption.includes('walking buddy'), 'the suggested caption was applied');
   check(v2.notes.filter((n) => n.kind !== 'version').every((n) => n.resolved), 'earlier notes were settled by the revision');
   check((await team.request.get(`${BASE}${carousel.media[2].url}`)).status() === 404, 'the replaced file was deleted from storage');
+
+  // swap the reel's cover on an existing post
+  await admin.goto(`${BASE}/#/post/${reel.id}/edit`);
+  await admin.locator('.cover-row', { hasText: 'Uploaded' }).waitFor();
+  await shot(admin, '16-team-reel-editor', { fullPage: true });
+  await admin.locator('.cover-row').getByRole('button', { name: 'Change cover' }).click().catch(() => {});
+  await admin.locator('input[type=file]').nth(1).setInputFiles(fx.cover2);
+  await admin.locator('.cover-row', { hasText: 'crash-reel-cover-v2.jpg' }).waitFor();
+  await admin.getByRole('button', { name: 'Save changes' }).click();
+  await admin.locator('.post-view .reel').waitFor({ timeout: 60000 });
+  s = await state(team);
+  const reel2 = s.batches[0].posts.find((p) => p.id === reel.id);
+  check(reel2.media[0].id === reel.media[0].id && reel2.media[0].custom_cover && reel2.media[0].poster !== reel.media[0].poster, 'the cover can be replaced later without re-uploading the video');
+  check((await team.request.get(`${BASE}${reel.media[0].poster}`)).status() === 404, 'the old cover was deleted from storage');
 
   await client.goto(`${BASE}/#/post/${carousel.id}`);
   await client.getByText('Revised and ready for another look').waitFor({ state: 'attached' });

@@ -10,7 +10,7 @@ const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'
 const MAX_SLIDES = 20;
 
 const RULES = {
-  reel: { accept: VIDEO_TYPES, multiple: false, hint: 'One video, 9:16. MP4 plays everywhere; MOV may not play in Chrome.' },
+  reel: { accept: [...VIDEO_TYPES, ...IMAGE_TYPES], multiple: true, hint: 'One video (9:16), plus a cover image if you have one. MP4 plays everywhere; MOV may not play in Chrome.' },
   carousel: { accept: [...IMAGE_TYPES, ...VIDEO_TYPES], multiple: true, hint: `2 to ${MAX_SLIDES} slides, in order. 1080 × 1350 looks best.` },
   static: { accept: IMAGE_TYPES, multiple: false, hint: 'One image. 1080 × 1350 looks best.' },
 };
@@ -95,7 +95,7 @@ function putPart(url, blob, onProgress) {
 }
 
 async function uploadFile(postId, blob, contentType, meta, onProgress) {
-  const started = await api('uploads', { method: 'POST', body: { post_id: postId, content_type: contentType, size: blob.size, purpose: meta.purpose } });
+  const started = await api('uploads', { method: 'POST', body: { post_id: postId, content_type: contentType, size: blob.size, purpose: meta.purpose, custom: meta.custom } });
   const parts = [];
   try {
     const count = Math.ceil(blob.size / started.part_size);
@@ -201,7 +201,8 @@ export async function editorView(ctx, { batchId, postId }) {
     fileInput.accept = rule.accept.join(',');
     fileInput.multiple = rule.multiple;
     fileHint.textContent = rule.hint;
-    dropzone.querySelector('.dropzone-sub').textContent = type === 'reel' ? 'MP4 or MOV, up to 1 GB' : 'JPG, PNG or WebP';
+    dropzone.querySelector('.dropzone-title').textContent = type === 'reel' ? 'Choose the video, or drop the video and its cover here' : 'Choose files or drop them here';
+    dropzone.querySelector('.dropzone-sub').textContent = type === 'reel' ? 'MP4 or MOV up to 1 GB. Cover: JPG, PNG or WebP.' : 'JPG, PNG or WebP';
   }
 
   const kindOf = (item) => (item.media ? item.media.kind : item.kind);
@@ -252,18 +253,22 @@ export async function editorView(ctx, { batchId, postId }) {
 
     // Reel cover
     const video = items.find((item) => kindOf(item) === 'video');
-    coverRow.hidden = type !== 'reel' || !video;
+    // Always offered for a reel, even before the video is chosen.
+    coverRow.hidden = type !== 'reel';
     if (!coverRow.hidden) {
-      const current = cover ? cover.preview : video.media ? video.media.poster : video.preview;
-      fill(coverRow, h('span', { class: 'file-thumb file-thumb-tall' }, current ? h('img', { src: current, alt: '' }) : icon('static', 22)),
-        h(
-          'span',
-          { class: 'file-info' },
-          h('span', { class: 'file-name' }, 'Cover'),
-          h('span', { class: 'file-meta' }, cover ? cover.file.name : 'A frame from the video. Upload a designed cover to replace it.'),
-        ),
-        h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => coverInput.click() }, cover ? 'Change cover' : 'Upload cover'),
-        cover && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove custom cover', onclick: () => ((cover = null), paintFiles()) }, icon('x', 18)),
+      const saved = video && video.media && video.media.custom_cover;
+      const current = cover ? cover.preview : video ? (video.media ? video.media.poster : video.preview) : null;
+      const status = cover
+        ? `New · ${cover.file.name}${cover.width && cover.height ? ` · ${cover.width} × ${cover.height}` : ''}`
+        : saved
+          ? 'Uploaded. This is the cover shown for review.'
+          : video
+            ? 'Optional. For now this is a frame from the video.'
+            : 'Optional. 1080 × 1920 looks best. Without one, a frame from the video is used.';
+      fill(coverRow, h('span', { class: 'file-thumb' }, current ? h('img', { src: current, alt: '' }) : icon('static', 22)),
+        h('span', { class: 'file-info' }, h('span', { class: 'file-name' }, 'Reel cover'), h('span', { class: 'file-meta' }, status)),
+        h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => coverInput.click() }, cover || saved ? 'Change cover' : 'Add cover'),
+        cover && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove the new cover', onclick: () => ((cover = null), paintFiles()) }, icon('x', 18)),
       );
     }
   }
@@ -280,16 +285,34 @@ export async function editorView(ctx, { batchId, postId }) {
     paintFiles();
   }
 
+  async function setCover(file) {
+    const info = await readImage(file);
+    objectUrls.push(info.preview);
+    cover = { file, ...info };
+    paintFiles();
+  }
+
   async function addFiles(fileListLike) {
     error.hidden = true;
     const rule = RULES[type];
     const rejected = [];
+    const skipped = [];
     for (const file of [...fileListLike]) {
       if (!rule.accept.includes(file.type)) {
         rejected.push(file.name);
         continue;
       }
-      if (!rule.multiple && items.length >= 1) break;
+      if (type === 'reel') {
+        // An image dropped with a reel is its cover; only one video is kept.
+        if (file.type.startsWith('image/')) {
+          await setCover(file);
+          continue;
+        }
+        if (items.length >= 1) {
+          skipped.push(file.name);
+          continue;
+        }
+      } else if (!rule.multiple && items.length >= 1) break;
       if (items.length >= MAX_SLIDES) break;
       const kind = file.type.startsWith('video/') ? 'video' : 'image';
       const info = kind === 'video' ? await readVideo(file) : await readImage(file);
@@ -299,6 +322,9 @@ export async function editorView(ctx, { batchId, postId }) {
     }
     if (rejected.length) {
       error.textContent = `${rejected.join(', ')} ${rejected.length === 1 ? 'is' : 'are'} not a supported file type for a ${TYPES[type].label.toLowerCase()}. iPhone HEIC photos need exporting as JPG first.`;
+      error.hidden = false;
+    } else if (skipped.length) {
+      error.textContent = `A reel holds one video, so ${skipped.join(', ')} was left out. Remove the current video first to swap it.`;
       error.hidden = false;
     }
   }
@@ -310,11 +336,14 @@ export async function editorView(ctx, { batchId, postId }) {
   coverInput.addEventListener('change', async () => {
     const file = coverInput.files[0];
     coverInput.value = '';
-    if (!file || !IMAGE_TYPES.includes(file.type)) return;
-    const info = await readImage(file);
-    objectUrls.push(info.preview);
-    cover = { file, ...info };
-    paintFiles();
+    if (!file) return;
+    if (!IMAGE_TYPES.includes(file.type)) {
+      error.textContent = `${file.name} is not a supported image. Use JPG, PNG or WebP for the cover.`;
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    await setCover(file);
   });
   for (const type_ of ['dragenter', 'dragover']) {
     dropzone.addEventListener(type_, (event) => {
@@ -345,7 +374,7 @@ export async function editorView(ctx, { batchId, postId }) {
   function validate() {
     if (!title.value.trim()) return 'Give the post a name.';
     const kinds = items.map(kindOf);
-    if (type === 'reel' && !(items.length === 1 && kinds[0] === 'video')) return 'A reel needs exactly one video.';
+    if (type === 'reel' && !(items.length === 1 && kinds[0] === 'video')) return items.length ? 'A reel needs exactly one video.' : cover ? 'Add the reel video. The cover is ready.' : 'Add the reel video.';
     if (type === 'static' && !(items.length === 1 && kinds[0] === 'image')) return 'A static post needs exactly one image.';
     if (type === 'carousel' && items.length < 2) return 'A carousel needs at least two slides.';
     if (!platforms.some((p) => p.box.checked)) return 'Choose at least one platform.';
@@ -410,7 +439,9 @@ export async function editorView(ctx, { batchId, postId }) {
       if (type === 'reel' && cover) {
         setProgress(1, 'Uploading cover…');
         const video = items.find((item) => kindOf(item) === 'video');
-        await uploadFile(id, cover.file, cover.file.type, { purpose: 'poster', media_id: video.media.id }, () => {});
+        await uploadFile(id, cover.file, cover.file.type, { purpose: 'poster', custom: true, media_id: video.media.id }, () => {});
+        video.media.poster = cover.preview;
+        video.media.custom_cover = true;
         cover = null;
       }
 

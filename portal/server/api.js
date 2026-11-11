@@ -158,6 +158,7 @@ function publicMedia(m) {
     kind: m.kind,
     url: `/media/${m.r2_key}`,
     poster: m.poster_key ? `/media/${m.poster_key}` : null,
+    custom_cover: !!m.poster_key && m.poster_key.includes('/cover-'),
     content_type: m.content_type,
     size: m.size,
     width: m.width,
@@ -498,7 +499,9 @@ async function startUpload(env, request) {
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE post_id = ?').bind(post.id).first();
     if ((count?.n || 0) >= MAX_SLIDES) throw new HttpError(400, `A post can hold up to ${MAX_SLIDES} files.`);
   }
-  const key = `p/${post.id}/${crypto.randomUUID()}.${type.ext}`;
+  // A designed cover gets a recognisable name, so the review screen can offer it on its own.
+  const prefix = body.purpose === 'poster' && body.custom ? 'cover-' : '';
+  const key = `p/${post.id}/${prefix}${crypto.randomUUID()}.${type.ext}`;
   const upload = await env.MEDIA.createMultipartUpload(key, {
     httpMetadata: { contentType: type.serveAs || body.content_type, cacheControl: 'private, max-age=31536000, immutable' },
   });

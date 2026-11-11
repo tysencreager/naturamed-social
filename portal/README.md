@@ -24,7 +24,7 @@ There is no build step. Everything in `public/` is served as it is.
 
 - Create a review round (usually one a month), add posts, then share the round when it is ready.
 - Upload by drag and drop. Reels upload in chunks with a progress bar, so large files are fine (up to 1 GB).
-  A cover frame is grabbed from the video, or upload a designed cover.
+  Reels take a designed cover image alongside the video; without one, a frame from the video is used.
 - See every note in one place, mark notes done, and apply a suggested caption with one click.
 - Send a revised version: the post goes back to "ready for review" as version 2, and earlier notes are settled.
 - "Copy invite" writes the text message for you.
@@ -82,6 +82,8 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
    be posted, set the planned date.
    - Carousel: 2 to 20 slides. Use the arrows to reorder.
    - Reel: one video. MP4 (H.264) plays everywhere. MOV usually works in Safari but may not in Chrome.
+     Add the cover image at the same time (choose or drop both together, or use "Add cover").
+     Karolina gets a Video / Cover switch so she can look at the cover on its own.
    - Static: one image. iPhone HEIC photos need exporting as JPG first.
 3. **Share with Karolina**, then **Copy invite** and text or email it to her. Send the passcode
    separately the first time. She stays signed in for 30 days.
