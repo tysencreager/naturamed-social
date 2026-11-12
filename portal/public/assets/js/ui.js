@@ -6,12 +6,13 @@ import { isAdmin, tally, findPillar } from './api.js';
 import { thumbFor } from './viewer.js';
 
 export const TYPES = {
-  reel: { label: 'Reel', icon: 'reel' },
-  carousel: { label: 'Carousel', icon: 'carousel' },
-  static: { label: 'Static post', icon: 'static' },
+  reel: { label: 'Reel', noun: 'reel', icon: 'reel' },
+  carousel: { label: 'Carousel', noun: 'carousel', icon: 'carousel' },
+  static: { label: 'Static post', noun: 'static post', icon: 'static' },
+  gbp: { label: 'Google post', noun: 'Google post', icon: 'pin' },
 };
 
-const PLATFORM_LABELS = { instagram: 'Instagram', facebook: 'Facebook' };
+const PLATFORM_LABELS = { instagram: 'Instagram', facebook: 'Facebook', google: 'Google Business Profile' };
 export const platformText = (post) => post.platforms.map((p) => PLATFORM_LABELS[p] || p).join(' + ');
 
 export function statusInfo(post) {
@@ -35,6 +36,7 @@ export function typeDetail(post) {
   const first = post.media[0];
   if (post.type === 'reel') return first && first.duration ? `Reel · ${fmtClock(first.duration)}` : 'Reel';
   if (post.type === 'carousel') return `Carousel · ${post.media.length} ${plural(post.media.length, 'slide')}`;
+  if (post.type === 'gbp') return 'Google post';
   return 'Static post';
 }
 
@@ -78,7 +80,8 @@ export function postCard(post) {
 
 export function profileGrid(posts) {
   // Newest first, the way a profile shows them.
-  const ordered = [...posts].filter((p) => !p.hidden).reverse();
+  // A Google post never appears on the Instagram profile.
+  const ordered = [...posts].filter((p) => !p.hidden && p.type !== 'gbp').reverse();
   return h(
     'div',
     { class: 'profile' },

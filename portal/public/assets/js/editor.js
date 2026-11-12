@@ -13,7 +13,11 @@ const RULES = {
   reel: { accept: [...VIDEO_TYPES, ...IMAGE_TYPES], multiple: true, hint: 'One video (9:16), plus a cover image if you have one. MP4 plays everywhere; MOV may not play in Chrome.' },
   carousel: { accept: [...IMAGE_TYPES, ...VIDEO_TYPES], multiple: true, hint: `2 to ${MAX_SLIDES} slides, in order. 1080 × 1350 looks best.` },
   static: { accept: IMAGE_TYPES, multiple: false, hint: 'One image. 1080 × 1350 looks best.' },
+  gbp: { accept: IMAGE_TYPES, multiple: false, hint: 'One photo for the Google Business Profile post. Landscape works best there (1200 × 900).' },
 };
+
+const BUTTONS = ['Book', 'Learn more', 'Sign up', 'Call now'];
+const needsImage = (type) => type === 'static' || type === 'gbp';
 
 /* ---------- reading a file's size, length and a cover frame ---------- */
 
@@ -159,13 +163,27 @@ export async function editorView(ctx, { batchId, postId }) {
   pillar.value = post && post.pillar_id ? post.pillar_id : '';
   pillar.disabled = store.pillars.length === 0;
 
+  // Google post button
+  const buttonLabel = h('select', { class: 'input' }, h('option', { value: '' }, 'No button'), BUTTONS.map((label) => h('option', { value: label }, label)));
+  buttonLabel.value = post && post.button ? post.button.label : '';
+  const buttonLink = h('input', { class: 'input', type: 'url', maxlength: '500', placeholder: 'https://naturamed.org/', value: post && post.button ? post.button.url : '' });
+  const buttonLinkField = field('Button link', buttonLink, { hint: 'The page the button opens.' });
+  const buttonBox = h('div', { class: 'field-pair' }, field('Button', buttonLabel, { optional: true }), buttonLinkField);
+  const paintButton = () => {
+    buttonLinkField.hidden = !buttonLabel.value || buttonLabel.value === 'Call now';
+  };
+  buttonLabel.addEventListener('change', paintButton);
+
   const paintCount = () => {
     const tags = (caption.value.match(/#[\p{L}\p{N}_]+/gu) || []).length;
-    captionCount.textContent = `${caption.value.length} / ${CONFIG.captionLimit} · ${tags} ${plural(tags, 'hashtag')}`;
-    captionCount.classList.toggle('is-over', caption.value.length > CONFIG.captionLimit);
+    const limit = type === 'gbp' ? CONFIG.googleLimit : CONFIG.captionLimit;
+    captionCount.textContent = type === 'gbp' ? `${caption.value.length} / ${limit}` : `${caption.value.length} / ${limit} · ${tags} ${plural(tags, 'hashtag')}`;
+    captionCount.classList.toggle('is-over', caption.value.length > limit);
   };
   caption.addEventListener('input', paintCount);
   paintCount();
+
+  const platformField = h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Platforms'), h('div', { class: 'checks' }, platforms.map((p) => p.el)));
 
   /* type picker */
   const typeButtons = Object.entries(TYPES).map(([value, info]) =>
@@ -207,6 +225,10 @@ export async function editorView(ctx, { batchId, postId }) {
       btn.classList.toggle('is-active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
+    platformField.hidden = type === 'gbp';
+    buttonBox.hidden = type !== 'gbp';
+    paintButton();
+    paintCount();
     fileInput.accept = rule.accept.join(',');
     fileInput.multiple = rule.multiple;
     fileHint.textContent = rule.hint;
@@ -224,7 +246,7 @@ export async function editorView(ctx, { batchId, postId }) {
         const name = item.media ? (item.media.kind === 'video' ? 'Video' : 'Image') : item.file.name;
         const size = item.media ? item.media.size : item.file.size;
         const dims = item.media ? item.media : item;
-        const wrongKind = (type === 'reel' && kindOf(item) !== 'video') || (type === 'static' && kindOf(item) !== 'image');
+        const wrongKind = (type === 'reel' && kindOf(item) !== 'video') || (needsImage(type) && kindOf(item) !== 'image');
         return h(
           'li',
           { class: `file-row${wrongKind ? ' is-wrong' : ''}` },
@@ -242,7 +264,7 @@ export async function editorView(ctx, { batchId, postId }) {
                 fmtBytes(size),
                 dims.width && dims.height && `${dims.width} × ${dims.height}`,
                 dims.duration && fmtClock(dims.duration),
-                wrongKind && (type === 'reel' ? 'A reel needs a video' : 'A static post needs an image'),
+                wrongKind && (type === 'reel' ? 'A reel needs a video' : `A ${TYPES[type].noun} needs an image`),
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -384,8 +406,13 @@ export async function editorView(ctx, { batchId, postId }) {
     if (!title.value.trim()) return 'Give the post a name.';
     const kinds = items.map(kindOf);
     if (type === 'reel' && !(items.length === 1 && kinds[0] === 'video')) return items.length ? 'A reel needs exactly one video.' : cover ? 'Add the reel video. The cover is ready.' : 'Add the reel video.';
-    if (type === 'static' && !(items.length === 1 && kinds[0] === 'image')) return 'A static post needs exactly one image.';
+    if (needsImage(type) && !(items.length === 1 && kinds[0] === 'image')) return `A ${TYPES[type].noun} needs exactly one image.`;
     if (type === 'carousel' && items.length < 2) return 'A carousel needs at least two slides.';
+    if (type === 'gbp') {
+      if (caption.value.length > CONFIG.googleLimit) return `Google posts allow up to ${CONFIG.googleLimit.toLocaleString('en-US')} characters. This one has ${caption.value.length.toLocaleString('en-US')}.`;
+      if (buttonLabel.value && buttonLabel.value !== 'Call now' && !/^https?:\/\/\S+\.\S+$/i.test(buttonLink.value.trim())) return 'Add the full link the button opens, starting with https://';
+      return null;
+    }
     if (!platforms.some((p) => p.box.checked)) return 'Choose at least one platform.';
     return null;
   }
@@ -420,6 +447,7 @@ export async function editorView(ctx, { batchId, postId }) {
         scheduled_for: date.value || null,
         platforms: platforms.filter((p) => p.box.checked).map((p) => p.name),
         pillar_id: pillar.value || null,
+        ...(type === 'gbp' ? { button: buttonLabel.value ? { label: buttonLabel.value, url: buttonLink.value.trim() } : null } : {}),
       };
       setProgress(0, 'Saving…');
       if (savedId) await api(`posts/${savedId}`, { method: 'PATCH', body: fields });
@@ -513,8 +541,9 @@ export async function editorView(ctx, { batchId, postId }) {
         'div',
         { class: 'field-pair' },
         field('Planned date', date, { optional: true }),
-        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Platforms'), h('div', { class: 'checks' }, platforms.map((p) => p.el))),
+        platformField,
       ),
+      buttonBox,
       field('Content pillar', pillar, { optional: true, hint: store.pillars.length ? `Shown to ${CONFIG.clientName} as a tag on the post and on the calendar.` : 'Add pillars from the round page first, then tag posts here.' }),
       reviseBox,
       error,

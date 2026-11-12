@@ -3,11 +3,14 @@
 import { ensureSchema } from './schema.js';
 import { checkThrottle, clearCookie, readSession, requireSession, roleForPasscode, sessionCookie } from './auth.js';
 import { MEDIA_TYPES, describeKey } from './types.js';
+import { notify, notificationStatus, sendTestEmail } from './notify.js';
 import { PILLAR_QUERY, addSuggestedPillars, createPillar, deletePillar, orderPillars, pillarTagStatement, publicPillar, updatePillar } from './pillars.js';
 import { HttpError, checkOrigin, dateOrNull, json, missingSetup, newId, now, readJson, text } from './util.js';
 
-const POST_TYPES = ['reel', 'carousel', 'static'];
-const PLATFORMS = ['instagram', 'facebook'];
+const POST_TYPES = ['reel', 'carousel', 'static', 'gbp'];
+const PLATFORMS = ['instagram', 'facebook', 'google'];
+// Button choices for a Google Business Profile post.
+const BUTTON_LABELS = ['Book', 'Learn more', 'Sign up', 'Call now'];
 
 const PART_SIZE = 8 * 1024 * 1024; // R2 needs 5 MiB or more per part (except the last)
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
@@ -59,6 +62,7 @@ async function route(context) {
   // Team only
   const admin = () => requireSession(env, request, 'admin');
   if (is('PATCH', 'notes', '*')) return (await admin(), resolveNote(env, request, b));
+  if (is('POST', 'notify', 'test')) return (await admin(), sendTestEmail(env, request));
   if (is('POST', 'pillars')) return (await admin(), createPillar(env, request));
   if (is('POST', 'pillars', 'suggested')) return (await admin(), addSuggestedPillars(env, request));
   if (is('POST', 'pillars', 'order')) return (await admin(), orderPillars(env, request));
@@ -98,7 +102,7 @@ async function login(env, request) {
 /* ---------- reading ---------- */
 
 async function loadState(env, role) {
-  const [batches, posts, media, notes, pillars, tags] = (
+  const [batches, posts, media, notes, pillars, tags, buttons] = (
     await env.DB.batch([
       env.DB.prepare('SELECT * FROM batches ORDER BY created_at DESC'),
       env.DB.prepare('SELECT * FROM posts ORDER BY scheduled_for IS NULL, scheduled_for, created_at'),
@@ -106,12 +110,14 @@ async function loadState(env, role) {
       env.DB.prepare('SELECT * FROM notes ORDER BY created_at'),
       env.DB.prepare(PILLAR_QUERY),
       env.DB.prepare('SELECT * FROM post_pillars'),
+      env.DB.prepare('SELECT * FROM post_buttons'),
     ])
   ).map((r) => r.results);
 
   const isAdmin = role === 'admin';
   const mediaByPost = groupBy(media, 'post_id');
   const notesByPost = groupBy(notes, 'post_id');
+  const buttonByPost = new Map(buttons.map((b) => [b.post_id, { label: b.label, url: b.url }]));
   const pillarIds = new Set(pillars.map((p) => p.id));
   const pillarByPost = new Map(tags.filter((t) => pillarIds.has(t.pillar_id)).map((t) => [t.post_id, t.pillar_id]));
   const postsByBatch = groupBy(
@@ -122,6 +128,7 @@ async function loadState(env, role) {
   return {
     role,
     pillars: pillars.map(publicPillar),
+    ...(isAdmin ? { notifications: notificationStatus(env) } : {}),
     batches: batches
       .filter((batch) => isAdmin || batch.status === 'shared')
       .map((batch) => ({
@@ -141,6 +148,7 @@ async function loadState(env, role) {
           platforms: post.platforms ? post.platforms.split(',') : [],
           scheduled_for: post.scheduled_for,
           pillar_id: pillarByPost.get(post.id) || null,
+          button: post.type === 'gbp' ? buttonByPost.get(post.id) || null : null,
           status: post.status,
           version: post.version,
           hidden: !!post.hidden,
@@ -311,31 +319,6 @@ async function resolveNote(env, request, noteId) {
   return json({ ok: true });
 }
 
-// Optional: tell the team when the client acts. Set NOTIFY_WEBHOOK_URL to a
-// Zapier, Make or Slack webhook. Failures never block the client.
-function notify(context, { event, post, note }) {
-  const { env, request } = context;
-  if (!env.NOTIFY_WEBHOOK_URL) return;
-  const origin = new URL(request.url).origin;
-  const labels = { approved: 'approved', changes_requested: 'requested edits on', note: 'left a note on' };
-  const payload = {
-    event,
-    summary: `${env.CLIENT_NAME || 'The client'} ${labels[event]} "${post.title}"`,
-    text: `${env.CLIENT_NAME || 'The client'} ${labels[event]} "${post.title}"${note.body ? `: ${note.body}` : ''}`,
-    post: { id: post.id, title: post.title, type: post.type, version: post.version },
-    note: { body: note.body, timecode: note.timecode, caption_suggestion: note.caption_suggestion },
-    url: `${origin}/#/post/${post.id}`,
-    at: now(),
-  };
-  context.waitUntil(
-    fetch(env.NOTIFY_WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).catch((err) => console.error('notify failed', err)),
-  );
-}
-
 /* ---------- team: rounds ---------- */
 
 async function createBatch(env, request) {
@@ -378,6 +361,24 @@ async function deleteBatch(env, id) {
 
 /* ---------- team: posts ---------- */
 
+// A Google post always goes to Google; the other formats go to the chosen feeds.
+const platformsFor = (type, value) => (type === 'gbp' ? 'google' : platformList((Array.isArray(value) ? value : []).filter((p) => p !== 'google')));
+
+// Statement that saves, or clears, the button on a Google post.
+function buttonStatement(env, postId, type, button) {
+  if (type !== 'gbp' || !button || !button.label) return env.DB.prepare('DELETE FROM post_buttons WHERE post_id = ?').bind(postId);
+  if (!BUTTON_LABELS.includes(button.label)) throw new HttpError(400, 'Choose one of the listed buttons.');
+  const url = text(button.url, 500, { label: 'The button link' });
+  if (button.label !== 'Call now' && !/^https?:\/\/[^\s]+\.[^\s]+$/i.test(url)) {
+    throw new HttpError(400, 'Add the full link the button opens, starting with https://');
+  }
+  return env.DB.prepare('INSERT INTO post_buttons (post_id, label, url) VALUES (?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET label = excluded.label, url = excluded.url').bind(
+    postId,
+    button.label,
+    button.label === 'Call now' ? '' : url,
+  );
+}
+
 function platformList(value) {
   const list = (Array.isArray(value) ? value : []).filter((p) => PLATFORMS.includes(p));
   return [...new Set(list)].join(',');
@@ -386,7 +387,7 @@ function platformList(value) {
 async function createPost(env, request) {
   const body = await readJson(request);
   await getBatch(env, String(body.batch_id || ''));
-  if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel or static post.');
+  if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel, static post or Google post.');
   const id = newId();
   const ts = now();
   await env.DB.prepare(
@@ -399,13 +400,14 @@ async function createPost(env, request) {
       body.type,
       text(body.title, 140, { required: true, label: 'The post name' }),
       text(body.caption, 5000, { label: 'The caption' }),
-      platformList(body.platforms),
+      platformsFor(body.type, body.platforms),
       dateOrNull(body.scheduled_for, 'The planned date'),
       ts,
       ts,
     )
     .run();
   if (body.pillar_id) await (await pillarTagStatement(env, id, body.pillar_id)).run();
+  if (body.type === 'gbp' && body.button) await buttonStatement(env, id, body.type, body.button).run();
   return json({ id }, 201);
 }
 
@@ -425,10 +427,12 @@ async function updatePost(env, request, id) {
     decided_at: post.decided_at,
   };
   if ('type' in body) {
-    if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel or static post.');
+    if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel, static post or Google post.');
     next.type = body.type;
   }
   if ('pillar_id' in body) statements.push(await pillarTagStatement(env, id, body.pillar_id));
+  next.platforms = platformsFor(next.type, next.platforms.split(','));
+  if ('button' in body || next.type !== 'gbp') statements.push(buttonStatement(env, id, next.type, body.button));
   if (Array.isArray(body.media_order)) {
     body.media_order.slice(0, 100).forEach((mediaId, index) => {
       statements.push(env.DB.prepare('UPDATE media SET position = ? WHERE id = ? AND post_id = ?').bind(index, String(mediaId), id));
@@ -468,6 +472,7 @@ async function removePost(env, id) {
     env.DB.prepare('DELETE FROM media WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notes WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_pillars WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_buttons WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
 }

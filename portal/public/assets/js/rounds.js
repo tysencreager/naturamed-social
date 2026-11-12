@@ -64,6 +64,7 @@ export async function homeView(ctx) {
       h('div', {}, h('p', { class: 'eyebrow' }, 'Team view'), h('h1', { class: 'display' }, 'Review ', h('em', {}, 'rounds'))),
       h('button', { class: 'btn btn-primary', type: 'button', onclick: () => roundDialog(ctx) }, icon('plus', 18), 'New round'),
     ),
+    alertsLine(),
     list.length
       ? h('div', { class: 'round-list' }, list)
       : h(
@@ -75,6 +76,38 @@ export async function homeView(ctx) {
         ),
   );
   return { el };
+}
+
+// Team only: whether email alerts are set up, with a button to prove it.
+function alertsLine() {
+  const status = store.notifications;
+  if (!status) return null;
+  const test = h(
+    'button',
+    {
+      class: 'btn btn-secondary btn-sm',
+      type: 'button',
+      onclick: (e) =>
+        busy(e.currentTarget, async () => {
+          const result = await api('notify/test', { method: 'POST' });
+          toast(`Test email sent to ${result.to} ${plural(result.to, 'address', 'addresses')}. Check the inbox, and the spam folder the first time.`, { duration: 9000 });
+        }),
+    },
+    'Send a test email',
+  );
+  return h(
+    'div',
+    { class: `alerts-line${status.email ? ' is-on' : ''}` },
+    icon('bell', 18),
+    h(
+      'span',
+      {},
+      status.email
+        ? `Email alerts are on. You get a message when ${CONFIG.clientName} approves a post, requests edits or leaves a note.`
+        : 'Email alerts are off. The setup steps are under "Email alerts" in portal/README.md.',
+    ),
+    test,
+  );
 }
 
 /* ---------- one round ---------- */

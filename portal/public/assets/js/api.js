@@ -12,6 +12,7 @@ export const store = {
   role: null, // 'client' | 'admin'
   batches: [],
   pillars: [],
+  notifications: null, // team only: which alerts are set up
 };
 
 let onSignedOut = () => {};
@@ -68,6 +69,7 @@ export async function refresh() {
   store.role = data.role;
   store.batches = data.batches;
   store.pillars = data.pillars || [];
+  store.notifications = data.notifications || null;
   return store;
 }
 

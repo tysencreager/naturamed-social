@@ -21,7 +21,7 @@ function formatMix(posts) {
   const parts = Object.keys(TYPES)
     .map((type) => [type, posts.filter((p) => p.type === type).length])
     .filter(([, count]) => count > 0)
-    .map(([type, count]) => `${count} ${plural(count, TYPES[type].label.toLowerCase())}`);
+    .map(([type, count]) => `${count} ${plural(count, TYPES[type].noun)}`);
   return parts.join(', ');
 }
 
