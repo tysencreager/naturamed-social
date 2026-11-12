@@ -75,6 +75,12 @@ const STATEMENTS = [
     post_id TEXT PRIMARY KEY,
     pillar_id TEXT NOT NULL
   )`,
+  // The button on a Google Business Profile post.
+  `CREATE TABLE IF NOT EXISTS post_buttons (
+    post_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    url TEXT NOT NULL DEFAULT ''
+  )`,
 ];
 
 let ready = null;

@@ -12,6 +12,8 @@ There is no build step. Everything in `public/` is served as it is.
 
 **For Karolina (client passcode)**
 
+- Reviews Instagram and Facebook posts and the monthly Google Business Profile posts in one place.
+
 - One link, one passcode, works on her phone. No account to create.
 - Each post is shown in a feed-style frame: swipe a carousel, play a reel, read the caption underneath.
 - **Approve** or **Request edits** on every post. On a phone the two buttons stay pinned to the bottom of the screen.
@@ -31,7 +33,7 @@ There is no build step. Everything in `public/` is served as it is.
 - Send a revised version: the post goes back to "ready for review" as version 2, and earlier notes are settled.
 - Set the content pillars once (start from a drafted set or write your own), then tag each post with one.
 - "Copy invite" writes the text message for you.
-- Optional: get a ping (Zapier, Slack, email through a webhook) whenever Karolina approves or leaves a note.
+- Get an email whenever Karolina approves a post, requests edits or leaves a note (see "Email alerts").
 
 ## Set it up on Cloudflare (about 15 minutes, once)
 
@@ -64,7 +66,7 @@ is slightly different, look for the closest match.
    | `ADMIN_PASSCODE` | Your passcode. Make it longer, four words or more. It must differ from hers. |
    | `SESSION_SECRET` | A long random string, 32 characters or more. A password generator works. Nobody types this. |
    | `CLIENT_NAME` | Optional, not secret. `Karolina`. Used in notification messages. |
-   | `NOTIFY_WEBHOOK_URL` | Optional. A Zapier "Catch Hook" or Slack webhook URL. See "Notifications" below. |
+   | `RESEND_API_KEY`, `NOTIFY_EMAIL_TO` | Optional. Turn on email alerts. See "Email alerts" below. |
 
    Passcodes are not case sensitive. If the settings page shows separate Production and Preview
    tabs, add the bindings and secrets to Production (and to Preview only if you want preview links to work).
@@ -88,6 +90,9 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
      Add the cover image at the same time (choose or drop both together, or use "Add cover").
      Karolina gets a Video / Cover switch so she can look at the cover on its own.
    - Static: one image. iPhone HEIC photos need exporting as JPG first.
+   - Google post: for the Google Business Profile posts. One photo, the post text (up to 1,500
+     characters) and, if you want one, a button (Book, Learn more, Sign up or Call now) with its link.
+     Karolina sees it as a Google post and can check where the button goes.
    - Give each post a planned date and a content pillar. Posts with dates appear on the calendar strip,
      one row per week, Monday to Sunday.
 3. **Share with Karolina**, then **Copy invite** and text or email it to her. Send the passcode
@@ -96,23 +101,48 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
    caption, say what changed, save. She sees "Revised, ready for review".
 5. Approved posts are yours to schedule. The portal does not post anything.
 
-## Notifications (optional)
+## Email alerts
 
-Set `NOTIFY_WEBHOOK_URL` and the portal sends a small JSON message whenever Karolina approves a post,
-requests edits or leaves a note. It never fires for your own actions.
+The portal can email you whenever Karolina approves a post, requests edits or leaves a note. Each
+email has her note, which slide or second of video it is about, any caption she suggested, how much
+of the round is left, and a link straight to the post. Your own actions never send email.
 
-```json
-{
-  "event": "changes_requested",
-  "text": "Karolina requested edits on \"How much water do you actually need?\": Swap the second photo.",
-  "post": { "id": "…", "title": "…", "type": "carousel", "version": 1 },
-  "note": { "body": "…", "timecode": null, "caption_suggestion": null },
-  "url": "https://your-portal/#/post/…"
-}
-```
+It sends through [Resend](https://resend.com), which is free at this volume (100 emails a day).
 
-In Zapier: Webhooks by Zapier > Catch Hook as the trigger, then email or text yourself the `text` and
-`url` fields. A Slack incoming webhook works without Zapier, because Slack reads the `text` field.
+**Quick setup (emails go to you only), about 5 minutes**
+
+1. Create a Resend account using the email address where you want the alerts.
+2. In Resend, open **API keys**, choose **Create API Key**, pick **Sending access**, and copy the
+   key. It is shown only once.
+3. In Cloudflare, open the Pages project: Settings > Variables and Secrets > Add.
+   - `RESEND_API_KEY`: paste the key. Choose "Encrypt".
+   - `NOTIFY_EMAIL_TO`: the same email address you used for Resend.
+4. Redeploy (Deployments tab, retry the latest deployment).
+5. Sign in to the portal with the team passcode. The "Review rounds" page shows "Email alerts are
+   on". Press **Send a test email**. The first one may land in spam: mark it "not spam".
+
+With this setup Resend only delivers to the address that owns the Resend account. That is enough
+for alerts to yourself.
+
+**To alert more people (for example a teammate)**
+
+1. In Resend, open **Domains**, choose **Add Domain**, and enter a subdomain you do not use for
+   anything else, for example `notify.elevategrowth.solutions`.
+2. Resend shows a few DNS records on the domain's **Records** tab. Add each one in Cloudflare under
+   DNS for `elevategrowth.solutions`, exactly as shown. If any of them is a CNAME, set it to
+   "DNS only" (grey cloud). These records are on the subdomain, so your normal email is not affected.
+3. Wait for Resend to show the domain as verified (usually minutes).
+4. In Cloudflare, add `NOTIFY_EMAIL_FROM`, for example
+   `NaturaMed Review <portal@notify.elevategrowth.solutions>`, and put every recipient in
+   `NOTIFY_EMAIL_TO`, separated by commas. Redeploy, then send a test email.
+
+If the test fails, the portal shows the reason Resend gave.
+
+**Other alert channels (optional)**
+
+Set `NOTIFY_WEBHOOK_URL` to a Zapier "Catch Hook" or a Slack incoming webhook and the portal also
+sends a small JSON message for the same events (`event`, `text`, `post`, `note`, `url`). Slack reads
+the `text` field directly.
 
 ## Privacy and safety
 
@@ -165,6 +195,7 @@ portal/
     api.js                rounds, posts, notes, decisions, chunked uploads
     media.js              streams files from R2 with byte ranges (needed for video on iPhone)
     auth.js               passcodes, signed session cookie, sign-in throttle
+    notify.js             email alerts and the optional webhook
     pillars.js            content pillars, and the drafted starting set
     types.js              accepted file types
     schema.js             database tables, created automatically

@@ -13,6 +13,7 @@
 // Options: --base http://localhost:8788   --shots <folder for screenshots>
 
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,6 +38,27 @@ const vars = Object.fromEntries(
     .filter((line) => line.includes('=') && !line.startsWith('#'))
     .map((line) => [line.slice(0, line.indexOf('=')).trim(), line.slice(line.indexOf('=') + 1).trim()]),
 );
+
+// A stand-in for the email service, so the test can read what would have been sent.
+const emails = [];
+const mailbox = createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => (body += chunk));
+  req.on('end', () => {
+    emails.push({ auth: req.headers.authorization, ...JSON.parse(body || '{}') });
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"id":"test"}');
+  });
+});
+const mailPort = vars.EMAIL_API_URL ? Number(new URL(vars.EMAIL_API_URL).port) : 0;
+if (mailPort) await new Promise((ok) => mailbox.listen(mailPort, '127.0.0.1', ok));
+async function nextEmail(match, label) {
+  for (let i = 0; i < 40; i++) {
+    const found = emails.find(match);
+    if (found) return found;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`FAILED: no email arrived for: ${label}`);
+}
 
 let passed = 0;
 function check(condition, label) {
@@ -149,7 +171,7 @@ async function state(context) {
   return (await context.request.get(`${BASE}/api/state`)).json();
 }
 
-async function addPost(page, { type, title, caption, date, files, rows = files.length, pillar }) {
+async function addPost(page, { type, title, caption, date, files, rows = files.length, pillar, button }) {
   await page.getByRole('link', { name: /Add (the first )?post/ }).first().click();
   await page.getByRole('heading', { name: 'Add a post' }).waitFor();
   await page.getByRole('button', { name: type, exact: true }).click();
@@ -159,6 +181,10 @@ async function addPost(page, { type, title, caption, date, files, rows = files.l
   await page.getByLabel('Caption').fill(caption);
   await page.getByLabel(/Planned date/).fill(date);
   if (pillar) await page.getByLabel(/Content pillar/).selectOption({ label: pillar });
+  if (button) {
+    await page.getByLabel(/^Button\s*Optional$/).selectOption({ label: button.label });
+    await page.getByLabel('Button link').fill(button.url);
+  }
   return page;
 }
 
@@ -262,10 +288,29 @@ try {
   await admin.locator('.back-link').click();
   await admin.locator('.post-card').nth(2).waitFor();
 
+  // a Google Business Profile post: one photo, text and a button
+  await addPost(admin, {
+    type: 'Google post',
+    title: 'November Google post: iodine basics',
+    caption: 'How much iodine do you need in a day? For most adults, 150 mcg. Dr. Skrzypek explains where it comes from and when to ask about testing.',
+    date: '2026-11-22',
+    files: [fx.static],
+    button: { label: 'Learn more', url: 'https://naturamed.org/thyroid' },
+  });
+  check(!(await admin.getByText('Platforms', { exact: true }).isVisible()), 'a Google post has no Instagram or Facebook choice');
+  await shot(admin, '02b-team-google-editor', { fullPage: true });
+  await admin.getByRole('button', { name: 'Add to round' }).click();
+  await admin.locator('.post-view-gbp').waitFor({ timeout: 60000 });
+  await admin.locator('.back-link').click();
+  await admin.locator('.post-card').nth(3).waitFor();
+
   let s = await state(team);
   const round = s.batches[0];
-  check(round.posts.length === 3 && round.posts.every((p) => !p.hidden), 'three posts saved and visible to the team');
-  check(s.pillars.length === 5 && round.posts.every((p) => s.pillars.some((pl) => pl.id === p.pillar_id)), 'each post is tagged with a content pillar');
+  const google = round.posts.find((p) => p.type === 'gbp');
+  check(google && google.platforms.join() === 'google' && google.button.label === 'Learn more' && google.button.url === 'https://naturamed.org/thyroid', 'the Google post is saved with its photo, text and button');
+  check(s.notifications && s.notifications.email === true, 'the team view reports that email alerts are set up');
+  check(round.posts.length === 4 && round.posts.every((p) => !p.hidden), 'four posts saved and visible to the team');
+  check(s.pillars.length === 5 && round.posts.filter((p) => p.type !== 'gbp').every((p) => s.pillars.some((pl) => pl.id === p.pillar_id)), 'each social post is tagged with a content pillar');
   const reel = round.posts.find((p) => p.type === 'reel');
   check(reel.media[0].kind === 'video' && reel.media[0].duration > 8, 'reel has a video and a duration');
   check(reel.media[0].custom_cover && reel.media[0].poster.includes('/cover-'), 'the uploaded image is saved as the reel cover');
@@ -297,9 +342,10 @@ try {
   // ----- client review on a phone -----
   console.log('Client: review on a phone-sized screen');
   await client.reload();
-  await client.getByRole('heading', { name: /Three posts are ready/ }).waitFor();
+  await client.getByRole('heading', { name: /Four posts are ready/ }).waitFor();
+  check((await state(phone)).notifications === undefined, 'alert settings are not shown to the client');
   check((await client.locator('.cal-week').count()) === 1 && (await client.locator('.cal-day').count()) === 7, 'the client sees the posts laid out on one Monday to Sunday week');
-  check((await client.locator('.cal-post').count()) === 3 && (await client.locator('.cal-day.is-empty').count()) === 4, 'with three posting days and four rest days');
+  check((await client.locator('.cal-post').count()) === 4 && (await client.locator('.cal-day.is-empty').count()) === 3, 'with four posting days and three rest days');
   check((await client.locator('.cal-day').nth(1).locator('.cal-post').getAttribute('aria-label')).startsWith('Tue 17: How much water'), 'each post sits on its planned day');
   check((await client.locator('.pillar').count()) === 5 && (await client.getByRole('button', { name: 'Edit pillars' }).count()) === 0, 'and reads the five pillars, with no way to edit them');
   check((await client.locator('.post-card .pillar-chip').count()) === 3, 'post cards carry their pillar tag');
@@ -324,6 +370,12 @@ try {
   await client.getByText('Edits requested').first().waitFor();
   await client.locator('.dot.has-note').waitFor();
   check(true, 'edits requested, and the slide is marked on the carousel dots');
+  if (mailPort) {
+    const mail = await nextEmail((m) => /requested edits on "How much water/.test(m.subject || ''), 'the edit request');
+    check(mail.auth === `Bearer ${vars.RESEND_API_KEY}` && mail.to.join() === vars.NOTIFY_EMAIL_TO, 'an edit request emails the team');
+    check(mail.text.includes('hot and humid (hello, Central Florida)') && mail.text.includes('About: Slide 3') && mail.text.includes('walking buddy') && mail.text.includes('/#/post/'), 'the email carries her note, the slide, her caption suggestion and a link');
+    check(mail.text.includes('3 of 4 still to review'), 'and says how much of the round is left');
+  }
 
   // reel: play, pause, pin a note to the timestamp
   await client.getByRole('link', { name: /Next to review/ }).click();
@@ -343,6 +395,7 @@ try {
   await client.locator('.reel-marker').waitFor();
   await client.locator('.anchor-chip').waitFor();
   check(true, 'a note pinned to a timestamp shows on the scrub bar');
+  if (mailPort) check((await nextEmail((m) => /left a note on "Is your 2 p.m. crash/.test(m.subject || ''), 'the reel note')).text.match(/About: 0:0\d in the video/), 'a note on a reel emails the team with its timestamp');
   await client.locator('.frame').scrollIntoViewIfNeeded();
   await shot(client, '07-client-reel-phone');
   await client.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -359,6 +412,16 @@ try {
   await client.locator('.decision.is-approved').waitFor();
   check(true, 'approve, undo and approve again');
   await shot(client, '08-client-approved-phone');
+  // the Google post is the last one left
+  await client.getByRole('link', { name: /Next to review/ }).click();
+  await client.locator('.post-view-gbp').waitFor();
+  check((await client.locator('.frame-handle').textContent()) === 'NaturaMed' && (await client.locator('.frame-actions').count()) === 0, 'a Google post previews as a Google post, without the Instagram chrome');
+  check((await client.locator('a.google-button').getAttribute('href')) === 'https://naturamed.org/thyroid' && (await client.locator('.button-line').textContent()).includes('Learn more opens https://naturamed.org/thyroid'), 'and shows its button and where it leads');
+  await client.locator('.frame').scrollIntoViewIfNeeded();
+  await shot(client, '08b-client-google-phone');
+  await client.getByRole('button', { name: 'Approve', exact: true }).click();
+  await client.locator('.decision.is-approved').waitFor();
+  if (mailPort) check((await nextEmail((m) => /approved "November Google post.*\(round finished\)/.test(m.subject || ''), 'the last approval')).text.includes('Everything is reviewed: 3 approved, 1 with edits requested'), 'the last decision of a round says the round is finished');
   await client.getByRole('link', { name: /All caught up/ }).click();
   await client.getByRole('heading', { name: /All reviewed/ }).waitFor();
   await shot(client, '09-client-done-phone', { fullPage: true });
@@ -368,7 +431,7 @@ try {
 
   s = await state(phone);
   const t = s.batches[0].posts.map((p) => p.status).sort().join(',');
-  check(t === 'approved,approved,changes', 'statuses saved: two approved, one with edits requested');
+  check(t === 'approved,approved,approved,changes', 'statuses saved: three approved, one with edits requested');
   const carousel = s.batches[0].posts.find((p) => p.type === 'carousel');
   const request = carousel.notes.find((n) => n.kind === 'changes');
   check(request.media_id === carousel.media[2].id && request.caption_suggestion.includes('walking buddy'), 'the edit request kept its slide and its caption suggestion');
@@ -396,6 +459,7 @@ try {
 
   // ----- team: act on the feedback and send a revision -----
   console.log('Team: apply the feedback and send version 2');
+  const emailsBeforeTeam = emails.length;
   await admin.goto(`${BASE}/#/post/${carousel.id}`);
   await admin.getByRole('button', { name: 'Use this caption' }).click();
   await admin.getByText('Caption updated.').waitFor();
@@ -439,9 +503,22 @@ try {
   await client.locator('.note-divider').scrollIntoViewIfNeeded();
   await shot(client, '15-client-revision-phone');
 
+  if (mailPort) {
+    await new Promise((r) => setTimeout(r, 1500));
+    check(emails.length === emailsBeforeTeam, "the team's own actions send no emails");
+    await admin.goto(`${BASE}/#/`);
+    await admin.getByText('Email alerts are on.').waitFor();
+    await shot(admin, '17-team-home-alerts');
+    await admin.getByRole('button', { name: 'Send a test email' }).click();
+    await admin.getByText(/Test email sent to 1 address/).waitFor();
+    check((await nextEmail((m) => m.subject === 'Test from the NaturaMed review portal', 'the test email')).text.includes('Email alerts are working.'), 'the team can send themselves a test email');
+    check((await phone.request.post(`${BASE}/api/notify/test`, { headers: { origin: BASE } })).status() === 403, 'the client cannot trigger emails');
+  }
+
   await team.close();
   await phone.close();
   console.log(`\nAll ${passed} checks passed.`);
 } finally {
+  mailbox.close();
   await browser.close();
 }

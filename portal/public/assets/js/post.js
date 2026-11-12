@@ -9,6 +9,13 @@ import { createCarousel, createReelPlayer, ratioOf } from './viewer.js';
 
 const names = { client: CONFIG.clientName, team: CONFIG.teamName };
 
+// The button a Google post shows under its text.
+function googleButton(button) {
+  return button.url
+    ? h('a', { class: 'google-button', href: button.url, target: '_blank', rel: 'noopener noreferrer' }, button.label)
+    : h('span', { class: 'google-button' }, button.label);
+}
+
 // Caption text with hashtags and mentions tinted, the way a feed shows them.
 function captionNodes(text) {
   return text.split(/([#@][\p{L}\p{N}_.]+)/u).map((part, i) => (i % 2 ? h('span', { class: 'caption-tag' }, part) : part));
@@ -31,12 +38,13 @@ export async function postView(ctx, postId) {
   /* ----- stage: built once so video and slide position survive updates ----- */
 
   const isReel = post.type === 'reel';
+  const isGoogle = post.type === 'gbp';
   const reelMedia = isReel ? post.media.find((m) => m.kind === 'video') : null;
   const player = reelMedia ? createReelPlayer(reelMedia, { label: post.title }) : null;
   const carousel = !player && post.media.length ? createCarousel(post.media, { label: post.title }) : null;
 
   const mediaBox = h('div', { class: 'frame-media' }, player ? player.el : carousel ? carousel.el : h('div', { class: 'thumb-empty' }, 'No media yet'));
-  const ratio = Math.min(1.91, Math.max(0.5, ratioOf(post.media[0], isReel ? 9 / 16 : 4 / 5)));
+  const ratio = Math.min(1.91, Math.max(0.5, ratioOf(post.media[0], isReel ? 9 / 16 : isGoogle ? 4 / 3 : 4 / 5)));
   mediaBox.style.setProperty('--ratio', String(ratio));
 
   // A designed reel cover can be looked at on its own, next to the video.
@@ -75,18 +83,19 @@ export async function postView(ctx, postId) {
       'div',
       { class: 'frame-head' },
       h('span', { class: 'avatar' }, h('img', { src: '/assets/brand/NM_MONO_SKY_RGB.png', alt: '' })),
-      h('span', { class: 'frame-handle' }, CONFIG.handle),
-      carousel && carousel.counter ? carousel.counter : coverTabs || h('span', { class: 'frame-tag' }, 'Preview'),
+      h('span', { class: 'frame-handle' }, isGoogle ? CONFIG.brand : CONFIG.handle),
+      carousel && carousel.counter ? carousel.counter : coverTabs || h('span', { class: 'frame-tag' }, isGoogle ? 'Google preview' : 'Preview'),
     ),
     mediaBox,
     player && player.controls,
-    h(
-      'div',
-      { class: 'frame-actions' },
-      h('span', { class: 'frame-icons', 'aria-hidden': 'true' }, icon('heart', 22), icon('bubble', 22), icon('send', 22)),
-      carousel ? carousel.dots : h('span', {}),
-      h('span', { class: 'frame-icons frame-icons-end', 'aria-hidden': 'true' }, icon('bookmark', 22)),
-    ),
+    !isGoogle &&
+      h(
+        'div',
+        { class: 'frame-actions' },
+        h('span', { class: 'frame-icons', 'aria-hidden': 'true' }, icon('heart', 22), icon('bubble', 22), icon('send', 22)),
+        carousel ? carousel.dots : h('span', {}),
+        h('span', { class: 'frame-icons frame-icons-end', 'aria-hidden': 'true' }, icon('bookmark', 22)),
+      ),
     frameCaption,
   );
   frame.style.setProperty('--ratio', String(ratio));
@@ -290,28 +299,41 @@ export async function postView(ctx, postId) {
     const paintFrameCaption = () => {
       const long = text.length > 140 || text.split('\n').length > 2;
       frameCaption.classList.toggle('is-clamped', long && !expanded);
-      fill(frameCaption, h('p', { class: 'frame-caption-text' }, h('b', {}, CONFIG.handle), ' ', text ? captionNodes(text) : h('span', { class: 'muted' }, 'No caption yet.')),
+      fill(frameCaption, h('p', { class: 'frame-caption-text' }, !isGoogle && [h('b', {}, CONFIG.handle), ' '], text ? captionNodes(text) : h('span', { class: 'muted' }, 'No caption yet.')),
         long &&
           h(
             'button',
             { class: 'frame-more', type: 'button', onclick: () => ((expanded = !expanded), paintFrameCaption()) },
             expanded ? 'less' : 'more',
           ),
+        isGoogle && post.button && googleButton(post.button),
       );
     };
     paintFrameCaption();
 
     const tags = (text.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+    const countText = isGoogle ? `${text.length} / ${CONFIG.googleLimit}` : `${text.length} / ${CONFIG.captionLimit} · ${tags} ${plural(tags, 'hashtag')}`;
     fill(captionBox, h(
         'div',
         { class: 'section-head' },
         h('h2', { class: 'eyebrow' }, 'Caption'),
         admin &&
           text &&
-          h('span', { class: 'section-meta' }, `${text.length} / ${CONFIG.captionLimit} · ${tags} ${plural(tags, 'hashtag')}`),
+          h('span', { class: 'section-meta' }, countText),
         admin && text && h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => copyText(text, 'Caption copied.') }, icon('copy', 16), 'Copy'),
       ),
       text ? h('p', { class: 'caption-text' }, captionNodes(text)) : h('p', { class: 'muted' }, 'No caption yet.'),
+      isGoogle &&
+        h(
+          'p',
+          { class: 'button-line' },
+          h('span', { class: 'eyebrow' }, 'Button'),
+          post.button
+            ? post.button.url
+              ? [h('b', {}, post.button.label), ' opens ', h('a', { href: post.button.url, target: '_blank', rel: 'noopener noreferrer' }, post.button.url)]
+              : [h('b', {}, post.button.label), ' dials the phone number on the profile']
+            : h('span', { class: 'muted' }, 'No button on this post'),
+        ),
     );
   }
 
