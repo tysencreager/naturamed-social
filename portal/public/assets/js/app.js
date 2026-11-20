@@ -20,7 +20,7 @@ const ROUTES = [
   [/^\/post\/(\w+)\/edit$/, (ctx, postId) => editorView(ctx, { postId })],
 ];
 
-const logo = (cls = 'logo') => h('img', { class: cls, src: '/assets/brand/NM_PRI_HORIZ_SKY_RGB.png', alt: CONFIG.brand, width: '3197', height: '904' });
+const logo = (cls = 'logo') => h('img', { class: cls, src: '/assets/brand/naturamed-logo-sky.svg', alt: CONFIG.brand, width: '142', height: '40' });
 
 /* ---------- sign-in ---------- */
 
