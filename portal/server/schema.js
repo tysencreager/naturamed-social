@@ -81,6 +81,13 @@ const STATEMENTS = [
     label TEXT NOT NULL,
     url TEXT NOT NULL DEFAULT ''
   )`,
+  // A written draft (blog post or page): what kind it is and its text, converted from the Word file.
+  `CREATE TABLE IF NOT EXISTS post_docs (
+    post_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'blog',
+    html TEXT NOT NULL DEFAULT '',
+    words INTEGER NOT NULL DEFAULT 0
+  )`,
 ];
 
 let ready = null;

@@ -10,6 +10,9 @@ export const MEDIA_TYPES = {
   'video/x-m4v': { ext: 'm4v', kind: 'video', serveAs: 'video/mp4' },
   'video/quicktime': { ext: 'mov', kind: 'video' },
   'video/webm': { ext: 'webm', kind: 'video' },
+  // Written drafts (blog posts, location pages). A Word file is shown inline; a PDF opens on its own.
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { ext: 'docx', kind: 'doc' },
+  'application/pdf': { ext: 'pdf', kind: 'doc' },
 };
 
 const BY_EXTENSION = Object.fromEntries(

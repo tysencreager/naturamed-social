@@ -3,7 +3,7 @@
 import { CONFIG } from './config.js';
 import { api, store, isAdmin, findBatch, visiblePosts, tally } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, numberWord, plural } from './dom.js';
-import { postCard, profileGrid, progressMeter, pill, field, notice } from './ui.js';
+import { postCard, profileGrid, progressMeter, pill, field, notice, isDoc } from './ui.js';
 import { weekCalendar, pillarsSection } from './plan.js';
 
 const VIEW_KEY = 'nm-review-view';
@@ -47,7 +47,7 @@ export async function homeView(ctx) {
         h(
           'p',
           { class: 'round-row-meta' },
-          [`${t.total} ${plural(t.total, 'post')}`, batch.due && `Review by ${fmtDay(batch.due)}`, `Created ${fmtAgo(batch.created_at)}`].filter(Boolean).join(' · '),
+          [`${t.total} ${plural(t.total, nounFor(batch))}`, batch.due && `Review by ${fmtDay(batch.due)}`, `Created ${fmtAgo(batch.created_at)}`].filter(Boolean).join(' · '),
         ),
       ),
       h('div', { class: 'round-row-side' }, batch.status === 'shared' ? pill(`Shared with ${CONFIG.clientName}`, 'ok', 'check') : pill('Draft', 'draft'), t.total > 0 && progressMeter(batch, { compact: true })),
@@ -112,25 +112,31 @@ function alertsLine() {
 
 /* ---------- one round ---------- */
 
-function clientHeadline(t) {
+// A round of written drafts only talks about drafts; anything with a social post in it talks about posts.
+const nounFor = (batch) => (batch.posts.length && batch.posts.every(isDoc) ? 'draft' : 'post');
+
+function clientHeadline(t, noun) {
   if (!t.total) return ['Nothing here yet.', ''];
   if (t.pending === 0) {
     return t.changes === 0 ? ['Everything is approved. ', 'Thank you.'] : ['All reviewed. ', 'Thank you.'];
   }
   if (t.pending === t.total) {
-    return t.total === 1 ? ['One post is ready ', 'for your review.'] : [`${numberWord(t.total)} posts are ready `, 'for your review.'];
+    return t.total === 1 ? [`One ${noun} is ready `, 'for your review.'] : [`${numberWord(t.total)} ${noun}s are ready `, 'for your review.'];
   }
   return [`${numberWord(t.pending)} more `, 'to review.'];
 }
 
-function clientLede(batch, t) {
+function clientLede(batch, t, noun) {
   if (!t.total) return `${CONFIG.teamName} is still adding posts to this round.`;
   if (t.pending === 0) {
-    return t.changes === 0
-      ? `${CONFIG.teamName} will schedule these as planned. You can still reopen any post if you change your mind.`
-      : `${CONFIG.teamName} has your notes and will send revised versions here.`;
+    if (t.changes > 0) return `${CONFIG.teamName} has your notes and will send revised versions here.`;
+    return noun === 'draft'
+      ? `${CONFIG.teamName} will get these ready to publish. You can still reopen any draft if you change your mind.`
+      : `${CONFIG.teamName} will schedule these as planned. You can still reopen any post if you change your mind.`;
   }
-  return 'Open a post to see it the way it will appear. Approve it, or say what should change.';
+  return noun === 'draft'
+    ? 'Open a draft to read it. Approve it, or say what should change.'
+    : 'Open a post to see it the way it will appear. Approve it, or say what should change.';
 }
 
 export async function roundView(ctx, batchId) {
@@ -169,7 +175,8 @@ export async function roundView(ctx, batchId) {
       ),
     );
   } else {
-    const [lead, accent] = clientHeadline(t);
+    const noun = nounFor(batch);
+    const [lead, accent] = clientHeadline(t, noun);
     head = h(
       'div',
       { class: 'page-head page-head-client' },
@@ -178,7 +185,7 @@ export async function roundView(ctx, batchId) {
         {},
         h('p', { class: 'eyebrow' }, `Content review · ${batch.title}`),
         h('h1', { class: 'display' }, lead, accent && h('em', {}, accent)),
-        h('p', { class: 'lede' }, clientLede(batch, t)),
+        h('p', { class: 'lede' }, clientLede(batch, t, noun)),
         batch.due && t.pending > 0 && h('p', { class: 'meta-item' }, icon('calendar', 16), `Please review by ${fmtDay(batch.due, { weekday: 'long', month: 'long', day: 'numeric' })}`),
       ),
       nextUp &&
@@ -222,6 +229,10 @@ export async function roundView(ctx, batchId) {
   );
   tabs.append(...tabButtons);
 
+  // The profile grid only makes sense when the round has Instagram posts in it.
+  const hasFeedPosts = posts.some((p) => !p.hidden && p.type !== 'gbp' && !isDoc(p));
+  if (!hasFeedPosts) mode = 'queue';
+
   function paintBody() {
     tabButtons.forEach((btn) => {
       const on = btn.dataset.value === mode;
@@ -234,7 +245,7 @@ export async function roundView(ctx, batchId) {
           { class: 'card empty' },
           h('h2', { class: 'empty-title' }, 'No posts yet'),
           admin
-            ? [h('p', {}, 'Add a reel, a carousel or a static post to get this round started.'), h('a', { class: 'btn btn-primary', href: `#/round/${batch.id}/new` }, icon('plus', 18), 'Add the first post')]
+            ? [h('p', {}, 'Add a reel, a carousel, a static post, a Google post or a written draft to get this round started.'), h('a', { class: 'btn btn-primary', href: `#/round/${batch.id}/new` }, icon('plus', 18), 'Add the first post')]
             : h('p', {}, `${CONFIG.teamName} is still adding posts. Check back soon.`),
         ),
       );
@@ -252,7 +263,7 @@ export async function roundView(ctx, batchId) {
     draftBanner,
     noteBlock,
     weekCalendar(posts),
-    t.total > 0 && h('div', { class: 'round-bar' }, progressMeter(batch), tabs),
+    t.total > 0 && h('div', { class: 'round-bar' }, progressMeter(batch), hasFeedPosts && tabs),
     body,
     pillarsSection(ctx, batch),
     others &&
@@ -269,7 +280,7 @@ export async function roundView(ctx, batchId) {
             return h(
               'a',
               { class: 'card round-row', href: `#/round/${b.id}` },
-              h('div', { class: 'round-row-main' }, h('h2', { class: 'round-row-title' }, b.title), h('p', { class: 'round-row-meta' }, `${bt.total} ${plural(bt.total, 'post')} · ${bt.approved} approved`)),
+              h('div', { class: 'round-row-main' }, h('h2', { class: 'round-row-title' }, b.title), h('p', { class: 'round-row-meta' }, `${bt.total} ${plural(bt.total, nounFor(b))} · ${bt.approved} approved`)),
               icon('chevronRight', 20),
             );
           }),

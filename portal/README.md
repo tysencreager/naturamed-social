@@ -12,7 +12,8 @@ There is no build step. Everything in `public/` is served as it is.
 
 **For Karolina (client passcode)**
 
-- Reviews Instagram and Facebook posts and the monthly Google Business Profile posts in one place.
+- Reviews Instagram and Facebook posts, the monthly Google Business Profile posts, and written drafts
+  (blog posts and location pages) in one place.
 
 - One link, one passcode, works on her phone. No account to create.
 - Each post is shown in a feed-style frame: swipe a carousel, play a reel, read the caption underneath.
@@ -34,6 +35,9 @@ There is no build step. Everything in `public/` is served as it is.
 - Set the content pillars once (start from a drafted set or write your own), then tag each post with one.
 - "Copy invite" writes the text message for you.
 - Get an email whenever Karolina approves a post, requests edits or leaves a note (see "Email alerts").
+- Upload a written draft (a Word file or a PDF) for a blog post or location page. A Word file is shown as a
+  readable page; Karolina can select a sentence and quote it in a note. Content pillars, the calendar and
+  the profile grid only cover the social and Google posts, so a round of drafts shows none of them.
 
 ## Set it up on Cloudflare (about 15 minutes, once)
 
@@ -93,8 +97,13 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
    - Google post: for the Google Business Profile posts. One photo, the post text (up to 1,500
      characters) and, if you want one, a button (Book, Learn more, Sign up or Call now) with its link.
      Karolina sees it as a Google post and can check where the button goes.
-   - Give each post a planned date and a content pillar. Posts with dates appear on the calendar strip,
-     one row per week, Monday to Sunday.
+   - Written draft: for a blog post or location page. Pick what it is, then drop in the Word file
+     (from Google Docs: File > Download > Microsoft Word) or a PDF. A Word file is read in the browser
+     and shown as a page, with headings, lists, links and tables; images show as "[Image]", and the
+     original file stays downloadable. The post name fills in from the first heading. The planned
+     date is when it goes live.
+   - Give each social or Google post a planned date and a content pillar. Posts with dates appear on the
+     calendar strip, one row per week, Monday to Sunday. Drafts have no pillar and stay off the calendar.
 3. **Share with Karolina**, then **Copy invite** and text or email it to her. Send the passcode
    separately the first time. She stays signed in for 30 days.
 4. When she asks for edits: open the post, **Edit and send revision**, swap the files or fix the
@@ -186,6 +195,7 @@ run it against localhost. The sample slides it creates are generated on the fly 
 portal/
   public/                 the site itself (plain HTML, CSS and JavaScript modules)
     assets/js/config.js   names and labels (client, team, handle). Edit to reuse for another client.
+    assets/js/docx.js     reads a Word file into simple HTML, and shows that HTML safely
     assets/styles.css     brand tokens from the NaturaMed Brand Guide, matched to the growth report
     assets/brand/         logo files, copied unchanged from the Brand Guide
     assets/fonts/         Playfair Display and Inter (SIL Open Font License), served locally
@@ -202,5 +212,6 @@ portal/
   scripts/smoke-test.mjs  the end-to-end check
 ```
 
-Limits worth knowing: images up to 30 MB, video up to 1 GB, 20 files per post. Cloudflare's free plan
+Limits worth knowing: images, Word files and PDFs up to 30 MB, video up to 1 GB, 20 files per post. A draft's
+converted text is kept up to about 600,000 characters (a long article is around 60,000). Cloudflare's free plan
 allows 100,000 requests to the API a day, far more than a review portal uses.
