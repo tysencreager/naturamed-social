@@ -10,7 +10,20 @@ export const TYPES = {
   carousel: { label: 'Carousel', noun: 'carousel', icon: 'carousel' },
   static: { label: 'Static post', noun: 'static post', icon: 'static' },
   gbp: { label: 'Google post', noun: 'Google post', icon: 'pin' },
+  doc: { label: 'Written draft', noun: 'draft', icon: 'doc' },
 };
+
+// What a written draft is for.
+export const DOC_KINDS = {
+  blog: { label: 'Blog post', draft: 'Blog post draft' },
+  location: { label: 'Location page', draft: 'Location page draft' },
+  page: { label: 'Other page', draft: 'Page draft' },
+};
+export const docKind = (post) => DOC_KINDS[(post.doc && post.doc.kind) || 'blog'] || DOC_KINDS.blog;
+
+// Social and Google posts carry a content pillar and sit on the calendar; written drafts do not.
+export const isDoc = (post) => post.type === 'doc';
+export const hasPlanPosts = (posts) => posts.some((p) => !p.hidden && !isDoc(p));
 
 const PLATFORM_LABELS = { instagram: 'Instagram', facebook: 'Facebook', google: 'Google Business Profile' };
 export const platformText = (post) => post.platforms.map((p) => PLATFORM_LABELS[p] || p).join(' + ');
@@ -37,10 +50,15 @@ export function typeDetail(post) {
   if (post.type === 'reel') return first && first.duration ? `Reel · ${fmtClock(first.duration)}` : 'Reel';
   if (post.type === 'carousel') return `Carousel · ${post.media.length} ${plural(post.media.length, 'slide')}`;
   if (post.type === 'gbp') return 'Google post';
+  if (isDoc(post)) {
+    const words = post.doc && post.doc.words;
+    return `${docKind(post).draft}${words ? ` · ${words.toLocaleString('en-US')} ${plural(words, 'word')}` : ''}`;
+  }
   return 'Static post';
 }
 
 export function pillarChip(post) {
+  if (isDoc(post)) return null;
   const pillar = findPillar(post.pillar_id);
   return pillar ? h('span', { class: 'pillar-chip' }, pillar.name) : null;
 }
@@ -49,12 +67,23 @@ export const openNotes = (post) => post.notes.filter((n) => n.kind !== 'version'
 
 /* ---------- post card ---------- */
 
+// A written draft has no picture, so its card shows a small page with its title on it.
+export function docThumb(post) {
+  return h(
+    'div',
+    { class: 'doc-thumb', 'aria-hidden': 'true' },
+    h('span', { class: 'doc-thumb-kind' }, docKind(post).label),
+    h('span', { class: 'doc-thumb-title' }, post.title),
+    h('span', { class: 'doc-thumb-lines' }, h('i', {}), h('i', {}), h('i', {}), h('i', {})),
+  );
+}
+
 export function postCard(post) {
   const notes = openNotes(post).length;
   return h(
     'a',
     { class: `card post-card${post.hidden ? ' is-hidden' : ''}`, href: post.hidden ? `#/post/${post.id}/edit` : `#/post/${post.id}` },
-    h('div', { class: 'post-card-thumb' }, thumbFor(post.media[0], { alt: '' }), h('span', { class: 'type-glyph' }, icon(TYPES[post.type].icon, 16))),
+    h('div', { class: 'post-card-thumb' }, isDoc(post) ? docThumb(post) : thumbFor(post.media[0], { alt: '' }), h('span', { class: 'type-glyph' }, icon(TYPES[post.type].icon, 16))),
     h(
       'div',
       { class: 'post-card-body' },
@@ -63,7 +92,7 @@ export function postCard(post) {
       h(
         'p',
         { class: 'post-card-meta' },
-        [post.scheduled_for && `Planned for ${fmtDay(post.scheduled_for)}`, platformText(post)].filter(Boolean).join(' · ') || 'No date yet',
+        [post.scheduled_for && `${isDoc(post) ? 'Planned to go live' : 'Planned for'} ${fmtDay(post.scheduled_for)}`, isDoc(post) ? 'Website' : platformText(post)].filter(Boolean).join(' · ') || 'No date yet',
       ),
       h(
         'div',
@@ -80,8 +109,8 @@ export function postCard(post) {
 
 export function profileGrid(posts) {
   // Newest first, the way a profile shows them.
-  // A Google post never appears on the Instagram profile.
-  const ordered = [...posts].filter((p) => !p.hidden && p.type !== 'gbp').reverse();
+  // Google posts and written drafts never appear on the Instagram profile.
+  const ordered = [...posts].filter((p) => !p.hidden && p.type !== 'gbp' && !isDoc(p)).reverse();
   return h(
     'div',
     { class: 'profile' },

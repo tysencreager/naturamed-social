@@ -3,7 +3,7 @@
 import { CONFIG } from './config.js';
 import { api, refresh, store, isAdmin, findPillar } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, parseDay, plural } from './dom.js';
-import { TYPES, statusInfo, field } from './ui.js';
+import { TYPES, statusInfo, field, isDoc, hasPlanPosts } from './ui.js';
 import { thumbFor } from './viewer.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -27,7 +27,8 @@ function formatMix(posts) {
 
 // One row per week (Monday to Sunday) that has a planned post in it.
 export function weekCalendar(posts) {
-  const planned = posts.filter((p) => !p.hidden && p.scheduled_for);
+  // The posting calendar is for social and Google posts; written drafts are left off it.
+  const planned = posts.filter((p) => !p.hidden && p.scheduled_for && !isDoc(p));
   if (!planned.length) return null;
 
   const weeks = new Map();
@@ -96,7 +97,10 @@ export function pillarsSection(ctx, batch) {
   const admin = isAdmin();
   const pillars = store.pillars;
   if (!pillars.length && !admin) return null;
-  const posts = batch ? batch.posts.filter((p) => !p.hidden) : [];
+  const posts = batch ? batch.posts.filter((p) => !p.hidden && !isDoc(p)) : [];
+  // Pillars are about social and Google posts. A round of written drafts only doesn't show them
+  // (the team still sees them on an empty round, to set them up).
+  if (batch && !hasPlanPosts(batch.posts) && (!admin || batch.posts.length > 0)) return null;
 
   const head = h(
     'div',

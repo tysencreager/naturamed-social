@@ -7,13 +7,19 @@ import { notify, notificationStatus, sendTestEmail } from './notify.js';
 import { PILLAR_QUERY, addSuggestedPillars, createPillar, deletePillar, orderPillars, pillarTagStatement, publicPillar, updatePillar } from './pillars.js';
 import { HttpError, checkOrigin, dateOrNull, json, missingSetup, newId, now, readJson, text } from './util.js';
 
-const POST_TYPES = ['reel', 'carousel', 'static', 'gbp'];
+const POST_TYPES = ['reel', 'carousel', 'static', 'gbp', 'doc'];
+const TYPE_ERROR = 'Choose reel, carousel, static post, Google post or written draft.';
+// What a written draft is, and how much of its converted text the portal keeps.
+const DOC_KINDS = ['blog', 'location', 'page'];
+const MAX_DOC_HTML = 600000;
+// Pillars belong to the social and Google posts, not to written drafts.
+const takesPillar = (type) => type !== 'doc';
 const PLATFORMS = ['instagram', 'facebook', 'google'];
 // Button choices for a Google Business Profile post.
 const BUTTON_LABELS = ['Book', 'Learn more', 'Sign up', 'Call now'];
 
 const PART_SIZE = 8 * 1024 * 1024; // R2 needs 5 MiB or more per part (except the last)
-const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 30 * 1024 * 1024; // also the limit for a Word file or PDF
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
 const MAX_SLIDES = 20;
 
@@ -102,7 +108,7 @@ async function login(env, request) {
 /* ---------- reading ---------- */
 
 async function loadState(env, role) {
-  const [batches, posts, media, notes, pillars, tags, buttons] = (
+  const [batches, posts, media, notes, pillars, tags, buttons, docs] = (
     await env.DB.batch([
       env.DB.prepare('SELECT * FROM batches ORDER BY created_at DESC'),
       env.DB.prepare('SELECT * FROM posts ORDER BY scheduled_for IS NULL, scheduled_for, created_at'),
@@ -111,6 +117,7 @@ async function loadState(env, role) {
       env.DB.prepare(PILLAR_QUERY),
       env.DB.prepare('SELECT * FROM post_pillars'),
       env.DB.prepare('SELECT * FROM post_buttons'),
+      env.DB.prepare('SELECT * FROM post_docs'),
     ])
   ).map((r) => r.results);
 
@@ -118,6 +125,7 @@ async function loadState(env, role) {
   const mediaByPost = groupBy(media, 'post_id');
   const notesByPost = groupBy(notes, 'post_id');
   const buttonByPost = new Map(buttons.map((b) => [b.post_id, { label: b.label, url: b.url }]));
+  const docByPost = new Map(docs.map((d) => [d.post_id, { kind: d.kind, html: d.html, words: d.words }]));
   const pillarIds = new Set(pillars.map((p) => p.id));
   const pillarByPost = new Map(tags.filter((t) => pillarIds.has(t.pillar_id)).map((t) => [t.post_id, t.pillar_id]));
   const postsByBatch = groupBy(
@@ -147,8 +155,9 @@ async function loadState(env, role) {
           caption: post.caption,
           platforms: post.platforms ? post.platforms.split(',') : [],
           scheduled_for: post.scheduled_for,
-          pillar_id: pillarByPost.get(post.id) || null,
+          pillar_id: takesPillar(post.type) ? pillarByPost.get(post.id) || null : null,
           button: post.type === 'gbp' ? buttonByPost.get(post.id) || null : null,
+          doc: post.type === 'doc' ? docByPost.get(post.id) || { kind: 'blog', html: '', words: 0 } : null,
           status: post.status,
           version: post.version,
           hidden: !!post.hidden,
@@ -361,8 +370,21 @@ async function deleteBatch(env, id) {
 
 /* ---------- team: posts ---------- */
 
-// A Google post always goes to Google; the other formats go to the chosen feeds.
-const platformsFor = (type, value) => (type === 'gbp' ? 'google' : platformList((Array.isArray(value) ? value : []).filter((p) => p !== 'google')));
+// A Google post always goes to Google; a written draft goes to the website; the other formats go to the chosen feeds.
+const platformsFor = (type, value) =>
+  type === 'gbp' ? 'google' : type === 'doc' ? '' : platformList((Array.isArray(value) ? value : []).filter((p) => p !== 'google'));
+
+// Statement that saves, or clears, a written draft's kind and text.
+function docStatement(env, postId, type, doc) {
+  if (type !== 'doc') return env.DB.prepare('DELETE FROM post_docs WHERE post_id = ?').bind(postId);
+  const kind = DOC_KINDS.includes(doc && doc.kind) ? doc.kind : 'blog';
+  const html = doc && typeof doc.html === 'string' ? doc.html : '';
+  if (html.length > MAX_DOC_HTML) throw new HttpError(400, 'That draft is too long to show here. Split it, or upload it as a PDF.');
+  const words = Number.isInteger(doc && doc.words) && doc.words >= 0 ? Math.min(doc.words, 1000000) : 0;
+  return env.DB.prepare(
+    'INSERT INTO post_docs (post_id, kind, html, words) VALUES (?, ?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET kind = excluded.kind, html = excluded.html, words = excluded.words',
+  ).bind(postId, kind, html, words);
+}
 
 // Statement that saves, or clears, the button on a Google post.
 function buttonStatement(env, postId, type, button) {
@@ -387,7 +409,7 @@ function platformList(value) {
 async function createPost(env, request) {
   const body = await readJson(request);
   await getBatch(env, String(body.batch_id || ''));
-  if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel, static post or Google post.');
+  if (!POST_TYPES.includes(body.type)) throw new HttpError(400, TYPE_ERROR);
   const id = newId();
   const ts = now();
   await env.DB.prepare(
@@ -406,8 +428,9 @@ async function createPost(env, request) {
       ts,
     )
     .run();
-  if (body.pillar_id) await (await pillarTagStatement(env, id, body.pillar_id)).run();
+  if (body.pillar_id && takesPillar(body.type)) await (await pillarTagStatement(env, id, body.pillar_id)).run();
   if (body.type === 'gbp' && body.button) await buttonStatement(env, id, body.type, body.button).run();
+  if (body.type === 'doc') await docStatement(env, id, body.type, body.doc).run();
   return json({ id }, 201);
 }
 
@@ -427,10 +450,12 @@ async function updatePost(env, request, id) {
     decided_at: post.decided_at,
   };
   if ('type' in body) {
-    if (!POST_TYPES.includes(body.type)) throw new HttpError(400, 'Choose reel, carousel, static post or Google post.');
+    if (!POST_TYPES.includes(body.type)) throw new HttpError(400, TYPE_ERROR);
     next.type = body.type;
   }
-  if ('pillar_id' in body) statements.push(await pillarTagStatement(env, id, body.pillar_id));
+  if (!takesPillar(next.type)) statements.push(await pillarTagStatement(env, id, null));
+  else if ('pillar_id' in body) statements.push(await pillarTagStatement(env, id, body.pillar_id));
+  if ('doc' in body || next.type !== 'doc') statements.push(docStatement(env, id, next.type, body.doc));
   next.platforms = platformsFor(next.type, next.platforms.split(','));
   if ('button' in body || next.type !== 'gbp') statements.push(buttonStatement(env, id, next.type, body.button));
   if (Array.isArray(body.media_order)) {
@@ -473,6 +498,7 @@ async function removePost(env, id) {
     env.DB.prepare('DELETE FROM notes WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_pillars WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_buttons WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_docs WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
 }
@@ -500,13 +526,16 @@ async function startUpload(env, request) {
   const post = await getPost(env, String(body.post_id || ''));
   const type = MEDIA_TYPES[body.content_type];
   if (!type) {
-    throw new HttpError(400, 'That file type is not supported. Use JPG, PNG, WebP or GIF for images and MP4 or MOV for video.');
+    throw new HttpError(400, 'That file type is not supported. Use JPG, PNG, WebP or GIF for images, MP4 or MOV for video, and Word (.docx) or PDF for drafts.');
   }
   const size = Number(body.size);
   const limit = type.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
   if (!Number.isFinite(size) || size <= 0) throw new HttpError(400, 'That file looks empty.');
   if (size > limit) throw new HttpError(400, `That file is too large (max ${Math.round(limit / 1024 / 1024)} MB).`);
   if (body.purpose === 'poster' && type.kind !== 'image') throw new HttpError(400, 'A cover has to be an image.');
+  if ((type.kind === 'doc') !== (post.type === 'doc') && body.purpose !== 'poster') {
+    throw new HttpError(400, post.type === 'doc' ? 'A written draft takes a Word file (.docx) or a PDF.' : 'Word files and PDFs go in a written draft.');
+  }
   if (body.purpose !== 'poster') {
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE post_id = ?').bind(post.id).first();
     if ((count?.n || 0) >= MAX_SLIDES) throw new HttpError(400, `A post can hold up to ${MAX_SLIDES} files.`);

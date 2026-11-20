@@ -29,14 +29,21 @@ export async function handleMedia(context) {
   }
   if (!object) return new Response('Not found', { status: 404 });
 
+  const info = describeKey(key);
   const headers = new Headers({
-    'content-type': describeKey(key)?.contentType || object.httpMetadata?.contentType || 'application/octet-stream',
+    'content-type': info?.contentType || object.httpMetadata?.contentType || 'application/octet-stream',
     'accept-ranges': 'bytes',
     'cache-control': 'private, max-age=31536000, immutable',
     'x-content-type-options': 'nosniff',
     'content-disposition': 'inline',
     etag: object.httpEtag,
   });
+  // A Word file is a download; name it after the draft instead of the stored id.
+  if (info && info.kind === 'doc' && key.endsWith('.docx')) {
+    const post = await env.DB.prepare('SELECT title FROM posts WHERE id = ?').bind(key.split('/')[1] || '').first().catch(() => null);
+    const name = String((post && post.title) || 'NaturaMed draft').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 80) || 'NaturaMed draft';
+    headers.set('content-disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '')}.docx"; filename*=UTF-8''${encodeURIComponent(name)}.docx`);
+  }
 
   let status = 200;
   let length = object.size;

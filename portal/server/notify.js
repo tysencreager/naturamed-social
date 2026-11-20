@@ -13,7 +13,7 @@ import { HttpError, json, now } from './util.js';
 
 const RESEND_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM = 'NaturaMed Review Portal <onboarding@resend.dev>';
-const TYPE_NAMES = { reel: 'Reel', carousel: 'Carousel', static: 'Static post', gbp: 'Google post' };
+const TYPE_NAMES = { reel: 'Reel', carousel: 'Carousel', static: 'Static post', gbp: 'Google post', doc: 'Written draft' };
 const VERBS = { approved: 'approved', changes_requested: 'requested edits on', note: 'left a note on' };
 
 const recipients = (env) =>

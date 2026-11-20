@@ -3,7 +3,8 @@
 import { CONFIG } from './config.js';
 import { api, store, isAdmin, findPost, findBatch } from './api.js';
 import { h, fill, icon, toast, fmtBytes, fmtClock, plural } from './dom.js';
-import { TYPES, field, notice } from './ui.js';
+import { TYPES, DOC_KINDS, field, notice } from './ui.js';
+import { DOCX_TYPE, PDF_TYPE, docNodes, docTypeOf, docxToHtml } from './docx.js';
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'];
@@ -14,6 +15,11 @@ const RULES = {
   carousel: { accept: [...IMAGE_TYPES, ...VIDEO_TYPES], multiple: true, hint: `2 to ${MAX_SLIDES} slides, in order. 1080 × 1350 looks best.` },
   static: { accept: IMAGE_TYPES, multiple: false, hint: 'One image. 1080 × 1350 looks best.' },
   gbp: { accept: IMAGE_TYPES, multiple: false, hint: 'One photo for the Google Business Profile post. Landscape works best there (1200 × 900).' },
+  doc: {
+    accept: [DOCX_TYPE, PDF_TYPE, '.docx', '.pdf'],
+    multiple: false,
+    hint: `A Word file (.docx) shows as a page ${CONFIG.clientName} can read and comment on. From Google Docs: File > Download > Microsoft Word. A PDF works too, as a file to open.`,
+  },
 };
 
 const BUTTONS = ['Book', 'Learn more', 'Sign up', 'Call now'];
@@ -136,6 +142,8 @@ export async function editorView(ctx, { batchId, postId }) {
   const live = post && !post.hidden && batch.status === 'shared';
 
   let type = post ? post.type : 'carousel';
+  // A written draft's kind and its text, converted from the Word file when one is chosen.
+  const doc = post && post.doc ? { ...post.doc } : { kind: 'blog', html: '', words: 0 };
   // Each item is an uploaded file ({ media }) or a new one ({ file, ... }).
   let items = post ? post.media.map((media) => ({ media })) : [];
   const removed = [];
@@ -153,6 +161,11 @@ export async function editorView(ctx, { batchId, postId }) {
     const box = h('input', { type: 'checkbox', value: name, checked: post ? post.platforms.includes(name) : true });
     return { name, box, el: h('label', { class: 'check' }, box, h('span', {}, name === 'instagram' ? 'Instagram' : 'Facebook')) };
   });
+
+  const docKindSelect = h('select', { class: 'input' }, Object.entries(DOC_KINDS).map(([value, info]) => h('option', { value }, info.label)));
+  docKindSelect.value = doc.kind in DOC_KINDS ? doc.kind : 'blog';
+  const docKindField = field('What this draft is', docKindSelect);
+  const docPreview = h('div', { class: 'doc-preview', hidden: true });
 
   const pillar = h(
     'select',
@@ -184,6 +197,9 @@ export async function editorView(ctx, { batchId, postId }) {
   paintCount();
 
   const platformField = h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Platforms'), h('div', { class: 'checks' }, platforms.map((p) => p.el)));
+  const captionField = h('div', { class: 'field' }, h('div', { class: 'field-label-row' }, h('label', { class: 'field-label', for: 'caption-input' }, 'Caption'), captionCount), Object.assign(caption, { id: 'caption-input' }));
+  const pillarField = field('Content pillar', pillar, { optional: true, hint: store.pillars.length ? `Shown to ${CONFIG.clientName} as a tag on the post and on the calendar.` : 'Add pillars from the round page first, then tag posts here.' });
+  const dateField = field('Planned date', date, { optional: true });
 
   /* type picker */
   const typeButtons = Object.entries(TYPES).map(([value, info]) =>
@@ -225,33 +241,56 @@ export async function editorView(ctx, { batchId, postId }) {
       btn.classList.toggle('is-active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
-    platformField.hidden = type === 'gbp';
+    const isDocType = type === 'doc';
+    platformField.hidden = type === 'gbp' || isDocType;
     buttonBox.hidden = type !== 'gbp';
+    captionField.hidden = isDocType;
+    pillarField.hidden = isDocType;
+    docKindField.hidden = !isDocType;
+    dateField.querySelector('.field-label').firstChild.textContent = isDocType ? 'Planned to go live' : 'Planned date';
     paintButton();
     paintCount();
     fileInput.accept = rule.accept.join(',');
     fileInput.multiple = rule.multiple;
     fileHint.textContent = rule.hint;
-    dropzone.querySelector('.dropzone-title').textContent = type === 'reel' ? 'Choose the video, or drop the video and its cover here' : 'Choose files or drop them here';
-    dropzone.querySelector('.dropzone-sub').textContent = type === 'reel' ? 'MP4 or MOV up to 1 GB. Cover: JPG, PNG or WebP.' : 'JPG, PNG or WebP';
+    dropzone.querySelector('.dropzone-title').textContent =
+      type === 'reel' ? 'Choose the video, or drop the video and its cover here' : isDocType ? 'Choose the Word file or PDF, or drop it here' : 'Choose files or drop them here';
+    dropzone.querySelector('.dropzone-sub').textContent = type === 'reel' ? 'MP4 or MOV up to 1 GB. Cover: JPG, PNG or WebP.' : isDocType ? 'Word (.docx) or PDF, up to 30 MB' : 'JPG, PNG or WebP';
   }
 
   const kindOf = (item) => (item.media ? item.media.kind : item.kind);
+  const isPdf = (item) => (item.media ? item.media.content_type === PDF_TYPE : item.contentType === PDF_TYPE);
+
+  function paintPreview() {
+    const docItem = items.find((item) => kindOf(item) === 'doc');
+    docPreview.hidden = type !== 'doc' || !docItem;
+    if (docPreview.hidden) return;
+    if (isPdf(docItem)) {
+      fill(docPreview, h('p', { class: 'field-hint' }, `${CONFIG.clientName} gets this PDF as a file to open, with notes and the decision next to it.`));
+    } else if (doc.html) {
+      fill(docPreview, h('p', { class: 'field-hint' }, `How ${CONFIG.clientName} will see it:`), h('div', { class: 'doc-sheet doc-sheet-preview' }, h('div', { class: 'doc-body' }, docNodes(doc.html))));
+    } else {
+      fill(docPreview, h('p', { class: 'field-hint' }, `The text in this file could not be read, so ${CONFIG.clientName} gets it as a download. Saving it again as .docx usually fixes that.`));
+    }
+  }
 
   function paintFiles() {
-    const full = type === 'carousel' ? items.length >= MAX_SLIDES : items.length >= 1;
+    const full = type === 'carousel' ? items.length >= MAX_SLIDES : type !== 'doc' && items.length >= 1;
     dropzone.hidden = full;
+    paintPreview();
     fill(fileList, ...items.map((item, index) => {
-        const src = item.media ? (item.media.kind === 'video' ? item.media.poster : item.media.url) : item.preview;
-        const name = item.media ? (item.media.kind === 'video' ? 'Video' : 'Image') : item.file.name;
+        const isDocItem = kindOf(item) === 'doc';
+        const src = isDocItem ? null : item.media ? (item.media.kind === 'video' ? item.media.poster : item.media.url) : item.preview;
+        const name = item.media ? (isDocItem ? (isPdf(item) ? 'PDF' : 'Word file') : item.media.kind === 'video' ? 'Video' : 'Image') : item.file.name;
         const size = item.media ? item.media.size : item.file.size;
         const dims = item.media ? item.media : item;
-        const wrongKind = (type === 'reel' && kindOf(item) !== 'video') || (needsImage(type) && kindOf(item) !== 'image');
+        const wrongKind =
+          (type === 'reel' && kindOf(item) !== 'video') || (needsImage(type) && kindOf(item) !== 'image') || ((type === 'doc') !== isDocItem);
         return h(
           'li',
           { class: `file-row${wrongKind ? ' is-wrong' : ''}` },
           type === 'carousel' && h('span', { class: 'file-index' }, String(index + 1)),
-          h('span', { class: 'file-thumb' }, src ? h('img', { src, alt: '' }) : icon(kindOf(item) === 'video' ? 'reel' : 'static', 22)),
+          h('span', { class: 'file-thumb' }, src ? h('img', { src, alt: '' }) : icon(isDocItem ? 'doc' : kindOf(item) === 'video' ? 'reel' : 'static', 22)),
           h(
             'span',
             { class: 'file-info' },
@@ -264,7 +303,9 @@ export async function editorView(ctx, { batchId, postId }) {
                 fmtBytes(size),
                 dims.width && dims.height && `${dims.width} × ${dims.height}`,
                 dims.duration && fmtClock(dims.duration),
-                wrongKind && (type === 'reel' ? 'A reel needs a video' : `A ${TYPES[type].noun} needs an image`),
+                isDocItem && !isPdf(item) && doc.words > 0 && `${doc.words.toLocaleString('en-US')} ${plural(doc.words, 'word')}`,
+                wrongKind &&
+                  (type === 'reel' ? 'A reel needs a video' : type === 'doc' ? 'A draft needs a Word file or PDF' : isDocItem ? 'Word files and PDFs go in a written draft' : `A ${TYPES[type].noun} needs an image`),
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -313,7 +354,29 @@ export async function editorView(ctx, { batchId, postId }) {
   function remove(index) {
     const [item] = items.splice(index, 1);
     if (item.media) removed.push(item.media.id);
+    if (kindOf(item) === 'doc') Object.assign(doc, { html: '', words: 0 });
     paintFiles();
+  }
+
+  // A written draft holds one file. A new one replaces the old, and a Word file is read for its text.
+  async function addDraft(file) {
+    const contentType = docTypeOf(file);
+    if (!contentType) return false;
+    items.forEach((item) => item.media && removed.push(item.media.id));
+    items = [];
+    Object.assign(doc, { html: '', words: 0 });
+    if (contentType === DOCX_TYPE) {
+      try {
+        const result = await docxToHtml(file);
+        Object.assign(doc, { html: result.html, words: result.words });
+        if (!title.value.trim()) title.value = result.title || file.name.replace(/\.docx$/i, '');
+      } catch {
+        /* shown in the preview as a download-only file */
+      }
+    } else if (!title.value.trim()) title.value = file.name.replace(/\.pdf$/i, '');
+    items.push({ file, kind: 'doc', contentType });
+    paintFiles();
+    return true;
   }
 
   async function setCover(file) {
@@ -328,6 +391,15 @@ export async function editorView(ctx, { batchId, postId }) {
     const rule = RULES[type];
     const rejected = [];
     const skipped = [];
+    if (type === 'doc') {
+      const [file, ...extra] = [...fileListLike];
+      if (file && !(await addDraft(file))) rejected.push(file.name);
+      extra.forEach((f) => skipped.push(f.name));
+      if (rejected.length) error.textContent = `${rejected[0]} is not a Word file (.docx) or a PDF. From Google Docs, use File > Download > Microsoft Word.`;
+      else if (skipped.length) error.textContent = `A draft holds one file, so ${skipped.join(', ')} was left out.`;
+      error.hidden = !rejected.length && !skipped.length;
+      return;
+    }
     for (const file of [...fileListLike]) {
       if (!rule.accept.includes(file.type)) {
         rejected.push(file.name);
@@ -403,8 +475,10 @@ export async function editorView(ctx, { batchId, postId }) {
     );
 
   function validate() {
-    if (!title.value.trim()) return 'Give the post a name.';
+    if (!title.value.trim()) return type === 'doc' ? 'Give the draft a name.' : 'Give the post a name.';
     const kinds = items.map(kindOf);
+    if (type === 'doc') return items.length === 1 && kinds[0] === 'doc' ? null : 'Add the Word file or PDF for this draft.';
+    if (kinds.includes('doc')) return 'Word files and PDFs go in a written draft. Remove it, or switch the format to Written draft.';
     if (type === 'reel' && !(items.length === 1 && kinds[0] === 'video')) return items.length ? 'A reel needs exactly one video.' : cover ? 'Add the reel video. The cover is ready.' : 'Add the reel video.';
     if (needsImage(type) && !(items.length === 1 && kinds[0] === 'image')) return `A ${TYPES[type].noun} needs exactly one image.`;
     if (type === 'carousel' && items.length < 2) return 'A carousel needs at least two slides.';
@@ -440,15 +514,18 @@ export async function editorView(ctx, { batchId, postId }) {
     };
 
     try {
-      const fields = {
-        type,
-        title: title.value,
-        caption: caption.value,
-        scheduled_for: date.value || null,
-        platforms: platforms.filter((p) => p.box.checked).map((p) => p.name),
-        pillar_id: pillar.value || null,
-        ...(type === 'gbp' ? { button: buttonLabel.value ? { label: buttonLabel.value, url: buttonLink.value.trim() } : null } : {}),
-      };
+      const fields =
+        type === 'doc'
+          ? { type, title: title.value, caption: '', scheduled_for: date.value || null, platforms: [], pillar_id: null, doc: { kind: docKindSelect.value, html: doc.html, words: doc.words } }
+          : {
+              type,
+              title: title.value,
+              caption: caption.value,
+              scheduled_for: date.value || null,
+              platforms: platforms.filter((p) => p.box.checked).map((p) => p.name),
+              pillar_id: pillar.value || null,
+              ...(type === 'gbp' ? { button: buttonLabel.value ? { label: buttonLabel.value, url: buttonLink.value.trim() } : null } : {}),
+            };
       setProgress(0, 'Saving…');
       if (savedId) await api(`posts/${savedId}`, { method: 'PATCH', body: fields });
       else savedId = (await api('posts', { method: 'POST', body: { ...fields, batch_id: batch.id } })).id;
@@ -461,13 +538,13 @@ export async function editorView(ctx, { batchId, postId }) {
       let doneBytes = 0;
       for (const [n, item] of fresh.entries()) {
         const text = `Uploading ${n + 1} of ${fresh.length}: ${item.file.name}`;
-        const media = await uploadFile(id, item.file, item.file.type, { purpose: 'media', width: item.width, height: item.height, duration: item.duration }, (loaded) =>
+        const media = await uploadFile(id, item.file, item.contentType || item.file.type, { purpose: 'media', width: item.width, height: item.height, duration: item.duration }, (loaded) =>
           setProgress((doneBytes + loaded) / totalBytes, text),
         );
         doneBytes += item.file.size;
         // Keep the server copy so a retry after a later failure does not upload it twice.
         const posterBlob = item.posterBlob;
-        item.media = { id: media.id, kind: item.kind, url: media.url, poster: item.preview, size: item.file.size, width: item.width, height: item.height, duration: item.duration };
+        item.media = { id: media.id, kind: item.kind, url: media.url, poster: item.preview, size: item.file.size, width: item.width, height: item.height, duration: item.duration, content_type: item.contentType || item.file.type };
         delete item.file;
         if (item.kind === 'video' && posterBlob && !(type === 'reel' && cover)) {
           await uploadFile(id, posterBlob, 'image/jpeg', { purpose: 'poster', media_id: media.id }, () => {}).catch(() => {});
@@ -535,16 +612,17 @@ export async function editorView(ctx, { batchId, postId }) {
       },
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Format'), h('div', { class: 'type-options' }, typeButtons)),
       field('Post name', title, { hint: `Shown to ${CONFIG.clientName} as the title of the post.` }),
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Files'), fileHint, fileList, coverRow, dropzone, fileInput, coverInput),
-      h('div', { class: 'field' }, h('div', { class: 'field-label-row' }, h('label', { class: 'field-label', for: 'caption-input' }, 'Caption'), captionCount), Object.assign(caption, { id: 'caption-input' })),
+      docKindField,
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Files'), fileHint, fileList, coverRow, dropzone, fileInput, coverInput, docPreview),
+      captionField,
       h(
         'div',
         { class: 'field-pair' },
-        field('Planned date', date, { optional: true }),
+        dateField,
         platformField,
       ),
       buttonBox,
-      field('Content pillar', pillar, { optional: true, hint: store.pillars.length ? `Shown to ${CONFIG.clientName} as a tag on the post and on the calendar.` : 'Add pillars from the round page first, then tag posts here.' }),
+      pillarField,
       reviseBox,
       error,
       progress,

@@ -1,11 +1,12 @@
-// The review screen for one post: a feed-style preview on one side,
-// the decision, caption and notes on the other.
+// The review screen for one post: a feed-style preview (or, for a written draft, the page itself)
+// on one side, the decision, caption and notes on the other.
 
 import { CONFIG } from './config.js';
 import { api, refresh, isAdmin, findPost } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, fmtClock, plural } from './dom.js';
-import { statusPill, pillarChip, typeDetail, platformText, notice } from './ui.js';
+import { statusPill, pillarChip, typeDetail, platformText, notice, isDoc, docKind } from './ui.js';
 import { createCarousel, createReelPlayer, ratioOf } from './viewer.js';
+import { docNodes, PDF_TYPE } from './docx.js';
 
 const names = { client: CONFIG.clientName, team: CONFIG.teamName };
 
@@ -39,9 +40,43 @@ export async function postView(ctx, postId) {
 
   const isReel = post.type === 'reel';
   const isGoogle = post.type === 'gbp';
+  const isDraft = isDoc(post);
   const reelMedia = isReel ? post.media.find((m) => m.kind === 'video') : null;
   const player = reelMedia ? createReelPlayer(reelMedia, { label: post.title }) : null;
-  const carousel = !player && post.media.length ? createCarousel(post.media, { label: post.title }) : null;
+  const carousel = !player && !isDraft && post.media.length ? createCarousel(post.media, { label: post.title }) : null;
+
+  // A written draft: the page itself, with its original file one tap away.
+  const docStage = h('div', { class: 'doc-stage' });
+  function paintDoc() {
+    const file = post.media.find((m) => m.kind === 'doc');
+    const pdf = !!file && file.content_type === PDF_TYPE;
+    const html = post.doc && post.doc.html;
+    fill(docStage, h(
+        'article',
+        { class: 'doc-sheet', 'aria-label': post.title },
+        h(
+          'div',
+          { class: 'doc-sheet-head' },
+          h('span', { class: 'eyebrow' }, docKind(post).draft),
+          file &&
+            h(
+              'a',
+              { class: 'btn btn-secondary btn-sm', href: file.url, ...(pdf ? { target: '_blank', rel: 'noopener' } : { download: '' }) },
+              icon(pdf ? 'doc' : 'download', 16),
+              pdf ? 'Open the PDF' : 'Download the Word file',
+            ),
+        ),
+        html
+          ? h('div', { class: 'doc-body' }, docNodes(html))
+          : h(
+              'div',
+              { class: 'doc-empty' },
+              icon('doc', 28),
+              h('p', {}, pdf ? 'This draft is a PDF. Open it to read it, then leave your notes and decision here.' : 'This draft opens as a file. Download it to read it, then leave your notes and decision here.'),
+            ),
+      ),
+    );
+  }
 
   const mediaBox = h('div', { class: 'frame-media' }, player ? player.el : carousel ? carousel.el : h('div', { class: 'thumb-empty' }, 'No media yet'));
   const ratio = Math.min(1.91, Math.max(0.5, ratioOf(post.media[0], isReel ? 9 / 16 : isGoogle ? 4 / 3 : 4 / 5)));
@@ -130,6 +165,29 @@ export async function postView(ctx, postId) {
   });
   let pinNote = false;
   const pinBtn = h('button', { class: 'chip-toggle', type: 'button', 'aria-pressed': 'false', hidden: true });
+
+  // On a written draft, text selected on the page can be quoted into a note.
+  let quoted = '';
+  const quoteBtn = h('button', { class: 'chip-toggle', type: 'button', hidden: true }, icon('quote', 14), 'Quote the selected text');
+  const quoteInto = (field) => {
+    if (!quoted) return;
+    field.value = `"${quoted}"\n${field.value}`;
+    quoted = '';
+    quoteBtn.hidden = true;
+  };
+  quoteBtn.addEventListener('click', () => {
+    quoteInto(noteInput);
+    noteInput.focus();
+  });
+  const onSelection = () => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const body = docStage.querySelector('.doc-body');
+    const inside = body && body.contains(selection.anchorNode) && body.contains(selection.focusNode);
+    quoted = inside ? selection.toString().replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+    quoteBtn.hidden = !quoted;
+  };
+  if (isDraft) document.addEventListener('selectionchange', onSelection);
   const sendNote = h('button', { class: 'btn btn-secondary btn-sm', type: 'submit' }, 'Add note');
   const composer = h(
     'form',
@@ -148,7 +206,7 @@ export async function postView(ctx, postId) {
       },
     },
     noteInput,
-    h('div', { class: 'composer-foot' }, pinBtn, h('span', { class: 'spacer' }), sendNote),
+    h('div', { class: 'composer-foot' }, pinBtn, quoteBtn, h('span', { class: 'spacer' }), sendNote),
   );
 
   function paintPin() {
@@ -202,7 +260,7 @@ export async function postView(ctx, postId) {
         statusPill(post),
         pillarChip(post),
         post.version > 1 && h('span', { class: 'meta-item' }, `Version ${post.version}`),
-        post.scheduled_for && h('span', { class: 'meta-item' }, icon('calendar', 16), `Planned for ${fmtDay(post.scheduled_for)}`),
+        post.scheduled_for && h('span', { class: 'meta-item' }, icon('calendar', 16), `${isDraft ? 'Planned to go live' : 'Planned for'} ${fmtDay(post.scheduled_for)}`),
       ),
       admin &&
         h(
@@ -276,7 +334,8 @@ export async function postView(ctx, postId) {
         h('div', { class: 'decision-actions' }, editsButton(), approveButton()),
       );
     } else if (post.status === 'approved') {
-      fill(decisionBox, h('div', { class: 'decision-text' }, h('p', { class: 'decision-title' }, icon('check', 18), 'Approved'), h('p', { class: 'decision-sub' }, `${fmtAgo(post.decided_at)}. ${admin ? 'Ready to schedule.' : `${CONFIG.teamName} will schedule it as planned.`}`)),
+      const after = isDraft ? (admin ? 'Ready to publish.' : `${CONFIG.teamName} will get it ready to publish.`) : admin ? 'Ready to schedule.' : `${CONFIG.teamName} will schedule it as planned.`;
+      fill(decisionBox, h('div', { class: 'decision-text' }, h('p', { class: 'decision-title' }, icon('check', 18), 'Approved'), h('p', { class: 'decision-sub' }, `${fmtAgo(post.decided_at)}. ${after}`)),
         h('div', { class: 'decision-links' }, undo('Undo'), h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: requestEdits }, icon('pencil', 16), 'Request edits instead')),
         !admin && nextStep(),
       );
@@ -447,7 +506,8 @@ export async function postView(ctx, postId) {
   function paint() {
     paintHead();
     paintDecision();
-    paintCaption();
+    if (isDraft) paintDoc();
+    else paintCaption();
     paintNotes();
     paintPin();
   }
@@ -457,7 +517,14 @@ export async function postView(ctx, postId) {
   function requestEdits() {
     const anchor = currentAnchor();
     let scope = anchor && (player || carousel.getIndex() > 0) ? 'anchor' : 'whole';
-    const noteField = h('textarea', { class: 'input', rows: 4, maxlength: '4000', placeholder: 'For example: swap the second photo, or soften the headline.', 'aria-label': 'What should change' });
+    const noteField = h('textarea', {
+      class: 'input',
+      rows: 4,
+      maxlength: '4000',
+      placeholder: isDraft ? 'For example: shorten the intro, or add a line about how visits work.' : 'For example: swap the second photo, or soften the headline.',
+      'aria-label': 'What should change',
+    });
+    if (isDraft) quoteInto(noteField);
     const captionField = h('textarea', { class: 'input', rows: 7, maxlength: '5000', 'aria-label': 'Suggested caption' });
     captionField.value = post.caption;
     const suggest = h('details', { class: 'suggest' }, h('summary', {}, icon('pencil', 16), 'Suggest caption wording'), h('p', { class: 'field-hint' }, 'Edit the caption below. Your version is sent as a suggestion.'), captionField);
@@ -518,7 +585,7 @@ export async function postView(ctx, postId) {
           },
           scopeButtons.length > 0 && h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'This is about'), h('div', { class: 'segmented segmented-block' }, scopeButtons)),
           noteField,
-          suggest,
+          !isDraft && suggest,
           error,
           h('div', { class: 'dialog-actions' }, h('span', { class: 'spacer' }), h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => close() }, 'Cancel'), send),
         );
@@ -545,14 +612,15 @@ export async function postView(ctx, postId) {
     { class: `page post-view post-view-${post.type}` },
     navBox,
     headBox,
-    h('div', { class: 'stage' }, frame),
-    h('div', { class: 'panel' }, decisionBox, captionBox, h('section', { class: 'panel-section' }, notesBox, composer)),
+    h('div', { class: 'stage' }, isDraft ? docStage : frame),
+    h('div', { class: 'panel' }, decisionBox, !isDraft && captionBox, h('section', { class: 'panel-section' }, notesBox, composer)),
   );
 
   return {
     el,
     cleanup() {
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('selectionchange', onSelection);
       if (player) player.destroy();
     },
   };
