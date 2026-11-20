@@ -551,7 +551,7 @@ button.anchor-chip:hover { background: #c8d9e1; }
 /* ---------- small screens ---------- */
 
 @media (max-width: 599px) {
-  .logo { height: 50px; }
+  .logo { height: 34px; margin-left: -8px; }
   .topbar-tag { display: none; }
   .login-logo { height: 48px; margin-left: -12px; }
   .round-row { flex-wrap: wrap; padding: 18px 16px 18px 20px; gap: 12px; }
