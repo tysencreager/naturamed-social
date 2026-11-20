@@ -186,7 +186,7 @@ run it against localhost. The sample slides it creates are generated on the fly 
 portal/
   public/                 the site itself (plain HTML, CSS and JavaScript modules)
     assets/js/config.js   names and labels (client, team, handle). Edit to reuse for another client.
-    assets/styles.css     brand tokens from the NaturaMed Brand Guide
+    assets/styles.css     brand tokens from the NaturaMed Brand Guide, matched to the growth report
     assets/brand/         logo files, copied unchanged from the Brand Guide
     assets/fonts/         Playfair Display and Inter (SIL Open Font License), served locally
     _headers              security headers
