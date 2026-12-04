@@ -1,0 +1,39 @@
+/* NaturaMed social tokens. Source: NaturaMed Brand Guide.
+   Shared by every month under posts/. Fonts load from the local
+   @fontsource packages so renders never depend on the network. */
+
+@import url("../node_modules/@fontsource/playfair-display/400.css");
+@import url("../node_modules/@fontsource/playfair-display/600.css");
+@import url("../node_modules/@fontsource/playfair-display/400-italic.css");
+@import url("../node_modules/@fontsource/inter/400.css");
+@import url("../node_modules/@fontsource/inter/500.css");
+@import url("../node_modules/@fontsource/inter/600.css");
+
+:root {
+  /* Color */
+  --cloud: #F0ECDE;          /* default post ground (warm cream) */
+  --white: #FFFFFF;          /* pills, panels */
+  --graphite: #444F52;       /* headlines, body text */
+  --graphite-deep: #343D40;  /* dark grounds */
+  --deep: #466A7E;           /* italic accent, eyebrows, badges, CTA ground */
+  --muted: #5C6669;          /* header row, footer, disclaimer */
+  --glacier: #D7E4EA;        /* highlight, chips, icon wells */
+  --ice: #DDEAE4;            /* alternate soft panel */
+  --sky: #7A99AC;            /* logo and decoration only, never text on light grounds */
+  --steel: #A7B1B8;          /* hairline rules, decoration only */
+
+  /* Type */
+  --serif: "Playfair Display", Georgia, serif;
+  --sans: "Inter", system-ui, sans-serif;
+
+  /* Layout (1080 × 1350 canvas) */
+  --mx: 88px;   /* left and right margin */
+  --my: 72px;   /* top and bottom margin */
+  --r-chip: 12px;
+  --r-card: 24px;
+  --r-pill: 999px;
+}
+
+/* Contrast (WCAG 2.1): Graphite on Cloud 7.14; Deep on Cloud 4.90; Muted on Cloud 4.99;
+   Graphite on Glacier 6.51; Cloud on Deep 4.90; White on Deep 5.80; Glacier on Deep 4.46
+   (large text only); Sky on Cloud 2.54 (never text); Steel on Cloud 1.85 (never text). */
