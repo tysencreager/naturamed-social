@@ -21,6 +21,12 @@ There is no build step. Everything in `public/` is served as it is.
 - Notes can be pinned to a specific slide or to a moment in a reel. Pinned moments show as dots on the
   scrub bar, and tapping a note jumps back to that slide or second.
 - She can rewrite the caption herself and send it as a suggestion.
+- On a written draft, **Edit the text** turns each paragraph into a box she can rewrite in place (a list
+  is one box with a line per point). Headings and tables stay as they are. Only the paragraphs she
+  changed are sent, each with the wording before and after, and she can add a note as well.
+- A note can run to 20,000 characters. An unsent note, and unsent edits to a draft, are kept in her
+  browser, so a refresh or a closed tab does not lose them.
+- From the growth report she arrives already signed in (see "Signing in from the growth report").
 - A progress bar shows what is left, and a "Profile grid" view shows how the posts sit together.
 - A calendar strip shows the posts on the days they are planned, and a "Pillars" section explains
   the content pillars. Both are read only for her.
@@ -38,6 +44,9 @@ There is no build step. Everything in `public/` is served as it is.
 - Upload a written draft (a Word file or a PDF) for a blog post or location page. A Word file is shown as a
   readable page; Karolina can select a sentence and quote it in a note. Content pillars, the calendar and
   the profile grid only cover the social and Google posts, so a round of drafts shows none of them.
+- Paragraphs Karolina rewrote show under her note as Was and Now, with the heading each one sits under,
+  a link that jumps to it in the draft and a button that copies the new wording. The alert email lists
+  them too. If she takes the request back, the edits return to her browser as unsent.
 
 ## Set it up on Cloudflare (about 15 minutes, once)
 
@@ -71,6 +80,7 @@ is slightly different, look for the closest match.
    | `SESSION_SECRET` | A long random string, 32 characters or more. A password generator works. Nobody types this. |
    | `CLIENT_NAME` | Optional, not secret. `Karolina`. Used in notification messages. |
    | `RESEND_API_KEY`, `NOTIFY_EMAIL_TO` | Optional. Turn on email alerts. See "Email alerts" below. |
+   | `PORTAL_LINK_SECRET` | Optional. Lets the growth report sign Karolina in. See "Signing in from the growth report". |
 
    Passcodes are not case sensitive. If the settings page shows separate Production and Preview
    tabs, add the bindings and secrets to Production (and to Preview only if you want preview links to work).
@@ -153,6 +163,25 @@ Set `NOTIFY_WEBHOOK_URL` to a Zapier "Catch Hook" or a Slack incoming webhook an
 sends a small JSON message for the same events (`event`, `text`, `post`, `note`, `url`). Slack reads
 the `text` field directly.
 
+## Signing in from the growth report
+
+Karolina is already signed in to the growth report, so its "Review this month's content" button can
+bring her here without the passcode screen.
+
+1. Make one long random string, 32 characters or more (a password generator works). Nobody types it.
+2. Add it as a secret named `PORTAL_LINK_SECRET` on **both** Cloudflare Pages projects: this portal
+   and the growth report. The value must be exactly the same in both.
+3. Redeploy both projects.
+
+How it works: the report's button goes to the report's own `/review` address, which checks she is
+signed in there, then sends her to this portal's `/sso` address with a signed link. The link works
+once, for two minutes, and only ever opens the reviewer's view, never the team's. If you are signed
+in here with the team passcode when you follow it, you stay signed in as the team.
+
+Without the secret, or if the link is old or does not check out, the portal opens on the passcode
+screen as before, so nothing breaks while this is being set up. Worth knowing: once this is on,
+anyone who has the report password can open the reviewer's view of the portal.
+
 ## Privacy and safety
 
 - Nothing is public. Every page, image and video needs a passcode, and search engines are told not to index it.
@@ -196,6 +225,7 @@ portal/
   public/                 the site itself (plain HTML, CSS and JavaScript modules)
     assets/js/config.js   names and labels (client, team, handle). Edit to reuse for another client.
     assets/js/docx.js     reads a Word file into simple HTML, and shows that HTML safely
+    assets/js/rewrite.js  "Edit the text": rewrite a draft's paragraphs in place
     assets/styles.css     brand tokens from the NaturaMed Brand Guide, matched to the growth report
     assets/brand/         logo files, copied unchanged from the Brand Guide
     assets/fonts/         Playfair Display and Inter (SIL Open Font License), served locally
@@ -205,6 +235,7 @@ portal/
     api.js                rounds, posts, notes, decisions, chunked uploads
     media.js              streams files from R2 with byte ranges (needed for video on iPhone)
     auth.js               passcodes, signed session cookie, sign-in throttle
+    sso.js                the signed sign-in link from the growth report
     notify.js             email alerts and the optional webhook
     pillars.js            content pillars, and the drafted starting set
     types.js              accepted file types
@@ -213,5 +244,6 @@ portal/
 ```
 
 Limits worth knowing: images, Word files and PDFs up to 30 MB, video up to 1 GB, 20 files per post. A draft's
-converted text is kept up to about 600,000 characters (a long article is around 60,000). Cloudflare's free plan
+converted text is kept up to about 600,000 characters (a long article is around 60,000). A note holds up to
+20,000 characters, one rewritten paragraph up to 6,000, and one request up to 150 rewritten paragraphs. Cloudflare's free plan
 allows 100,000 requests to the API a day, far more than a review portal uses.

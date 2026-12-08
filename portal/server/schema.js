@@ -88,6 +88,17 @@ const STATEMENTS = [
     html TEXT NOT NULL DEFAULT '',
     words INTEGER NOT NULL DEFAULT 0
   )`,
+  // Paragraphs of a written draft that the reviewer rewrote in place, kept with the note that sent them.
+  `CREATE TABLE IF NOT EXISTS note_edits (
+    note_id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    edits TEXT NOT NULL DEFAULT '[]'
+  )`,
+  // Sign-in links from the growth report that have been used, so each one works once.
+  `CREATE TABLE IF NOT EXISTS sso_links (
+    signature TEXT PRIMARY KEY,
+    expires INTEGER NOT NULL
+  )`,
 ];
 
 let ready = null;

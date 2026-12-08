@@ -7,6 +7,7 @@ import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay
 import { statusPill, pillarChip, typeDetail, platformText, notice, isDoc, docKind } from './ui.js';
 import { createCarousel, createReelPlayer, ratioOf } from './viewer.js';
 import { docNodes, PDF_TYPE } from './docx.js';
+import { NOTE_LIMIT, noteDraft, savedEdits, signature, editorNodes, editList } from './rewrite.js';
 
 const names = { client: CONFIG.clientName, team: CONFIG.teamName };
 
@@ -47,10 +48,46 @@ export async function postView(ctx, postId) {
 
   // A written draft: the page itself, with its original file one tap away.
   const docStage = h('div', { class: 'doc-stage' });
+  // "Edit the text": the draft's paragraphs as boxes to rewrite in place. See rewrite.js.
+  let editing = false;
+  let edits = {}; // {block number: new wording}, also kept in the browser until sent
+  let editBlocks = [];
+  let editSig = '';
+  let refitEditor = () => {};
+  const editCount = h('p', { class: 'edit-count', 'aria-live': 'polite' });
+  const canEdit = () => isDraft && !!(post.doc && post.doc.html);
+  const changedCount = () => editList(editBlocks, edits).length;
+  function paintEditCount() {
+    const n = changedCount();
+    editCount.textContent = n ? `${n} ${plural(n, 'paragraph')} changed. Only what you changed is sent.` : 'Nothing changed yet. Click into the text and rewrite it the way you want it to read.';
+  }
   function paintDoc() {
     const file = post.media.find((m) => m.kind === 'doc');
     const pdf = !!file && file.content_type === PDF_TYPE;
     const html = post.doc && post.doc.html;
+    let body = null;
+    if (html && editing) {
+      // Wording typed against an older text of the draft no longer lines up, so it is dropped.
+      if (signature(post) !== editSig) {
+        edits = {};
+        editSig = signature(post);
+      }
+      editBlocks = docNodes(html);
+      const editor = editorNodes(editBlocks, edits, () => (savedEdits.keep(post, edits), paintEditCount()));
+      refitEditor = editor.refit;
+      paintEditCount();
+      body = [
+        h(
+          'p',
+          { class: 'doc-edit-note' },
+          icon('pencil', 16),
+          h('span', {}, 'You are editing this draft. Click into any paragraph and rewrite it the way you want it to read. Headings and tables stay as they are, so use a note for those. Your edits are kept on this device, and nothing is sent until you choose Send my edits.'),
+        ),
+        h('div', { class: 'doc-body doc-edit' }, editor.nodes),
+      ];
+    } else if (html) {
+      body = h('div', { class: 'doc-body' }, docNodes(html));
+    }
     fill(docStage, h(
         'article',
         { class: 'doc-sheet', 'aria-label': post.title },
@@ -66,9 +103,8 @@ export async function postView(ctx, postId) {
               pdf ? 'Open the PDF' : 'Download the Word file',
             ),
         ),
-        html
-          ? h('div', { class: 'doc-body' }, docNodes(html))
-          : h(
+        body ||
+          h(
               'div',
               { class: 'doc-empty' },
               icon('doc', 28),
@@ -76,6 +112,21 @@ export async function postView(ctx, postId) {
             ),
       ),
     );
+  }
+  const onResize = () => editing && refitEditor();
+  if (isDraft) window.addEventListener('resize', onResize);
+
+  function startEditing() {
+    if (!canEdit()) return;
+    edits = savedEdits.read(post);
+    editSig = signature(post);
+    editing = true;
+    paint();
+    docStage.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  function stopEditing() {
+    editing = false;
+    paint();
   }
 
   const mediaBox = h('div', { class: 'frame-media' }, player ? player.el : carousel ? carousel.el : h('div', { class: 'thumb-empty' }, 'No media yet'));
@@ -159,7 +210,7 @@ export async function postView(ctx, postId) {
   const noteInput = h('textarea', {
     class: 'input',
     rows: 2,
-    maxlength: '4000',
+    maxlength: String(NOTE_LIMIT),
     placeholder: admin ? `Reply or leave a note for ${CONFIG.clientName}` : `Add a note for ${CONFIG.teamName}`,
     'aria-label': 'Add a note',
   });
@@ -300,6 +351,8 @@ export async function postView(ctx, postId) {
         onclick: (e) =>
           busy(e.currentTarget, async () => {
             await decide('approved');
+            savedEdits.keep(post, null); // an approval makes unsent rewrites moot
+            noteDraft.keep(post.id, '');
             toast(admin ? 'Marked as approved.' : 'Approved. Thank you.', { action: 'Undo', onAction: () => decide('pending').catch((err) => toast(err.message, { tone: 'warn' })) });
           }),
       },
@@ -321,17 +374,64 @@ export async function postView(ctx, postId) {
 
   function paintDecision() {
     decisionBox.className = `decision is-${post.status}`;
+    // Taking back a request also takes back the paragraphs rewritten with it. They go back to
+    // being unsent edits in this browser, ready to pick up again.
+    const takeBack = async () => {
+      const sent = [...post.notes].reverse().find((n) => n.kind === 'changes' && n.version === post.version);
+      if (sent && sent.author === me && sent.edits.length && post.status === 'changes') {
+        savedEdits.keep(post, Object.fromEntries(sent.edits.map((edit) => [edit.i, edit.now])));
+      }
+      await decide('pending');
+    };
     const undo = (label) =>
-      h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, () => decide('pending')) }, icon('undo', 16), label);
+      h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: (e) => busy(e.currentTarget, takeBack) }, icon('undo', 16), label);
 
-    if (post.status === 'pending') {
+    if (post.status !== 'pending') editing = false;
+    if (post.status === 'pending' && editing) {
+      decisionBox.className = 'decision is-pending is-editing';
+      fill(decisionBox, h(
+          'div',
+          { class: 'decision-text' },
+          h('p', { class: 'decision-title' }, 'Editing the text'),
+          h('p', { class: 'decision-sub' }, 'Rewrite any paragraph in the draft. When you are done, send your edits.'),
+        ),
+        editCount,
+        h(
+          'div',
+          { class: 'decision-actions' },
+          h('button', { class: 'btn btn-secondary btn-lg', type: 'button', onclick: stopEditing }, 'Stop editing'),
+          h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: sendEdits }, icon('send', 18), admin ? 'Record edits' : 'Send my edits'),
+        ),
+      );
+    } else if (post.status === 'pending') {
+      const waiting = canEdit() ? savedEdits.count(post) : 0;
       fill(decisionBox, h(
           'div',
           { class: 'decision-text' },
           h('p', { class: 'decision-title' }, admin ? `Waiting on ${CONFIG.clientName}` : post.version > 1 ? 'Revised and ready for another look' : 'Ready for your review'),
-          h('p', { class: 'decision-sub' }, admin ? 'You can record a decision made by text or email.' : 'Happy with it? Approve. Otherwise say what should change.'),
+          h(
+            'p',
+            { class: 'decision-sub' },
+            admin
+              ? 'You can record a decision made by text or email.'
+              : canEdit()
+                ? 'Happy with it? Approve. Otherwise say what should change, or choose Edit the text to rewrite the wording yourself.'
+                : 'Happy with it? Approve. Otherwise say what should change.',
+          ),
         ),
-        h('div', { class: 'decision-actions' }, editsButton(), approveButton()),
+        h(
+          'div',
+          { class: 'decision-actions' },
+          editsButton(),
+          approveButton(),
+          canEdit() &&
+            h(
+              'button',
+              { class: 'btn btn-quiet decision-edit', type: 'button', onclick: startEditing },
+              icon('doc', 18),
+              waiting ? `Keep editing the text (${waiting} unsent)` : 'Edit the text',
+            ),
+        ),
       );
     } else if (post.status === 'approved') {
       const after = isDraft ? (admin ? 'Ready to publish.' : `${CONFIG.teamName} will get it ready to publish.`) : admin ? 'Ready to schedule.' : `${CONFIG.teamName} will schedule it as planned.`;
@@ -408,6 +508,39 @@ export async function postView(ctx, postId) {
     return null;
   }
 
+  // Paragraphs the reviewer rewrote in "Edit the text", each with its wording before and after.
+  function rewritesBlock(note) {
+    const n = note.edits.length;
+    const current = isDraft && note.version === post.version;
+    const show = (edit) => {
+      const block = !editing && docStage.querySelector('.doc-body') && docStage.querySelector('.doc-body').children[edit.i];
+      if (!block) return;
+      block.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      block.classList.add('is-flash');
+      setTimeout(() => block.classList.remove('is-flash'), 2400);
+    };
+    return h(
+      'details',
+      { class: 'note-rewrites', open: admin },
+      h('summary', {}, icon('doc', 14), `${n} rewritten ${plural(n, 'paragraph')}`),
+      note.edits.map((edit) =>
+        h(
+          'div',
+          { class: 'rewrite' },
+          edit.under && h('p', { class: 'rewrite-under' }, `Under "${edit.under}"`),
+          h('p', { class: 'rewrite-was' }, h('b', {}, 'Was'), edit.was),
+          h('p', { class: 'rewrite-now' }, h('b', {}, 'Now'), edit.now || '(removed)'),
+          h(
+            'div',
+            { class: 'note-actions' },
+            current && h('button', { class: 'link-btn', type: 'button', onclick: () => show(edit) }, 'Show in the draft'),
+            admin && edit.now && h('button', { class: 'link-btn', type: 'button', onclick: () => copyText(edit.now, 'New wording copied.') }, 'Copy the new wording'),
+          ),
+        ),
+      ),
+    );
+  }
+
   function noteItem(note) {
     if (note.kind === 'version') {
       return h('li', { class: 'note-divider' }, h('span', {}, `Version ${note.version} sent ${fmtAgo(note.created_at)}`), note.body && h('p', { class: 'note-divider-body' }, note.body));
@@ -431,6 +564,7 @@ export async function postView(ctx, postId) {
           note.resolved && note.kind !== 'approve' && h('span', { class: 'note-resolved' }, icon('check', 12), 'Done'),
         ),
         note.body && h('p', { class: 'note-body' }, note.body),
+        note.edits && note.edits.length > 0 && rewritesBlock(note),
         note.caption_suggestion &&
           h(
             'div',
@@ -517,14 +651,21 @@ export async function postView(ctx, postId) {
   function requestEdits() {
     const anchor = currentAnchor();
     let scope = anchor && (player || carousel.getIndex() > 0) ? 'anchor' : 'whole';
+    // What was being written last time, so a long note survives a refresh or a closed tab.
+    const startNote = noteDraft.read(post.id);
     const noteField = h('textarea', {
       class: 'input',
-      rows: 4,
-      maxlength: '4000',
+      rows: startNote.length > 600 ? 12 : isDraft ? 6 : 4,
+      maxlength: String(NOTE_LIMIT),
       placeholder: isDraft ? 'For example: shorten the intro, or add a line about how visits work.' : 'For example: swap the second photo, or soften the headline.',
       'aria-label': 'What should change',
+      oninput: () => noteDraft.keep(post.id, noteField.value),
     });
-    if (isDraft) quoteInto(noteField);
+    noteField.value = startNote;
+    if (isDraft && quoted) {
+      quoteInto(noteField);
+      noteDraft.keep(post.id, noteField.value);
+    }
     const captionField = h('textarea', { class: 'input', rows: 7, maxlength: '5000', 'aria-label': 'Suggested caption' });
     captionField.value = post.caption;
     const suggest = h('details', { class: 'suggest' }, h('summary', {}, icon('pencil', 16), 'Suggest caption wording'), h('p', { class: 'field-hint' }, 'Edit the caption below. Your version is sent as a suggestion.'), captionField);
@@ -578,6 +719,7 @@ export async function postView(ctx, postId) {
               busy(send, async () => {
                 const pinned = scope === 'anchor' ? anchor : null;
                 await decide('changes', { body: noteField.value, media_id: pinned?.media_id, timecode: pinned?.timecode, caption_suggestion: suggestion });
+                noteDraft.keep(post.id, '');
                 close();
                 toast(admin ? 'Edits recorded.' : `Sent to ${CONFIG.teamName}. Thank you.`);
               });
@@ -585,13 +727,79 @@ export async function postView(ctx, postId) {
           },
           scopeButtons.length > 0 && h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'This is about'), h('div', { class: 'segmented segmented-block' }, scopeButtons)),
           noteField,
+          h('p', { class: 'field-hint' }, 'Write as much as you need. What you type is kept on this device until you send it.'),
           !isDraft && suggest,
+          canEdit() &&
+            post.status === 'pending' &&
+            h(
+              'p',
+              { class: 'field-hint' },
+              'Would you sooner rewrite the wording yourself? ',
+              h('button', { class: 'link-btn', type: 'button', onclick: () => (close(), startEditing()) }, 'Edit the text'),
+            ),
           error,
           h('div', { class: 'dialog-actions' }, h('span', { class: 'spacer' }), h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => close() }, 'Cancel'), send),
         );
       },
     });
     noteField.focus();
+  }
+
+  /* ----- send the rewritten paragraphs ----- */
+
+  function sendEdits() {
+    const list = editList(editBlocks, edits);
+    const noteField = h('textarea', {
+      class: 'input',
+      rows: 4,
+      maxlength: String(NOTE_LIMIT),
+      placeholder: 'For example: a heading that should change, or something to add.',
+      'aria-label': 'Anything else that should change',
+      oninput: () => noteDraft.keep(post.id, noteField.value),
+    });
+    noteField.value = noteDraft.read(post.id);
+    const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    openDialog({
+      eyebrow: post.title,
+      title: admin ? 'Record these edits?' : 'Send your edits?',
+      build: (close) => {
+        const send = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('send', 18), admin ? 'Record edits' : `Send to ${CONFIG.teamName}`);
+        return h(
+          'form',
+          {
+            class: 'form',
+            onsubmit: (event) => {
+              event.preventDefault();
+              if (!list.length && !noteField.value.trim()) {
+                error.textContent = 'Nothing to send yet. Rewrite a paragraph in the draft, or add a note here.';
+                error.hidden = false;
+                return noteField.focus();
+              }
+              busy(send, async () => {
+                await api(`posts/${post.id}/decision`, { method: 'POST', body: { decision: 'changes', body: noteField.value, edits: list } });
+                savedEdits.keep(post, null);
+                noteDraft.keep(post.id, '');
+                edits = {};
+                editing = false;
+                close();
+                toast(admin ? 'Edits recorded.' : `Sent to ${CONFIG.teamName}. Thank you.`);
+                await reload();
+              });
+            },
+          },
+          h(
+            'p',
+            { class: 'dialog-text' },
+            list.length
+              ? `${list.length} ${plural(list.length, 'paragraph')} changed. ${admin ? CONFIG.clientName : CONFIG.teamName} will see the wording before and after for each one.`
+              : 'No paragraphs are changed yet. You can still send a note on its own.',
+          ),
+          h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Anything else that should change? (optional)'), noteField),
+          error,
+          h('div', { class: 'dialog-actions' }, h('span', { class: 'spacer' }), h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => close() }, 'Keep editing'), send),
+        );
+      },
+    });
   }
 
   /* ----- keyboard: arrows flip slides unless typing ----- */
@@ -621,6 +829,7 @@ export async function postView(ctx, postId) {
     cleanup() {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('selectionchange', onSelection);
+      window.removeEventListener('resize', onResize);
       if (player) player.destroy();
     },
   };

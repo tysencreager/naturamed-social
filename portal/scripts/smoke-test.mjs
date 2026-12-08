@@ -515,6 +515,119 @@ try {
     check((await phone.request.post(`${BASE}/api/notify/test`, { headers: { origin: BASE } })).status() === 403, 'the client cannot trigger emails');
   }
 
+  // ----- a written draft: rewrite paragraphs in place, long notes -----
+  console.log('Client: edit the text of a written draft');
+  const post = (ctx, path, data) => ctx.request.post(`${BASE}/api/${path}`, { data, headers: { origin: BASE } });
+  const DRAFT_HTML = [
+    '<h2>Hormone care near Winter Park</h2>',
+    '<p>NaturaMed is a functional medicine clinic in Maitland, just up the road from <a href="https://example.com/">Winter Park</a>.</p>',
+    '<h3>Getting here</h3>',
+    '<p>Take US 17-92 north into Maitland.</p>',
+    '<ul><li>Park on the side facing the street</li><li>Use the stairs in the middle</li></ul>',
+    '<table><tbody><tr><td><p>Title tag</p></td><td><p>Functional medicine near Winter Park</p></td></tr></tbody></table>',
+    '<p>Questions before your first visit? Call or email us.</p>',
+  ].join('');
+  const draftRound = (await (await post(team, 'batches', { title: 'December drafts' })).json()).id;
+  const draftId = (await (await post(team, 'posts', { batch_id: draftRound, type: 'doc', title: 'Winter Park location page', doc: { kind: 'location', html: DRAFT_HTML, words: 60 } })).json()).id;
+  await team.request.patch(`${BASE}/api/posts/${draftId}`, { data: { hidden: false }, headers: { origin: BASE } });
+  await team.request.patch(`${BASE}/api/batches/${draftRound}`, { data: { status: 'shared' }, headers: { origin: BASE } });
+  const draftOf = async (ctx) => (await state(ctx)).batches.find((b) => b.id === draftRound).posts.find((p) => p.id === draftId);
+  check((await draftOf(phone)).doc.html.includes('Getting here'), 'a written draft reaches the client with its text');
+
+  await client.goto(`${BASE}/#/post/${draftId}`);
+  await client.getByRole('button', { name: 'Edit the text' }).click();
+  await client.locator('.doc-edit-area').first().waitFor();
+  check((await client.locator('.doc-edit-area').count()) === 4, 'Edit the text turns each paragraph and list into a box');
+  check((await client.locator('.doc-edit h2, .doc-edit h3, .doc-edit table').count()) === 3, 'headings and tables stay as they are');
+  check((await client.locator('.doc-edit-area').nth(2).inputValue()) === 'Park on the side facing the street\nUse the stairs in the middle', 'a list is one box with a line per point');
+  await client.locator('.doc-edit-area').nth(1).fill('From Winter Park, take US 17-92 (Orlando Avenue) north into Maitland.');
+  await client.locator('.doc-edit-area').nth(2).fill('Park on the side facing the street\nUse the stairs in the middle\nGo down the left hallway to Suite 205');
+  await client.locator('.doc-edit-area').nth(3).fill('Questions before your first visit?   Call or email us.');
+  await client.getByText('2 paragraphs changed.').waitFor();
+  check(true, 'only real changes are counted, not extra spaces');
+  await shot(client, '18-client-edit-text-phone');
+
+  await client.reload();
+  await client.getByRole('button', { name: /Keep editing the text \(2 unsent\)/ }).click();
+  check((await client.locator('.doc-edit-area').nth(1).inputValue()).startsWith('From Winter Park'), 'unsent edits are kept on the device across a refresh');
+  await client.locator('.doc-edit-field.is-changed').nth(1).getByRole('button', { name: 'Put the original back' }).click();
+  await client.getByText('1 paragraph changed.').waitFor();
+  await client.locator('.doc-edit-area').nth(2).fill('Park on the side facing the street\nUse the stairs in the middle\nGo down the left hallway to Suite 205');
+  await client.getByRole('button', { name: 'Send my edits' }).click();
+  await client.getByLabel('Anything else that should change').fill('The first heading could mention Maitland too.');
+  await shot(client, '19-client-send-edits-phone');
+  await client.getByRole('button', { name: 'Send to Tysen' }).click();
+  await client.locator('.decision.is-changes').waitFor();
+  let draft = await draftOf(team);
+  const sent = draft.notes.find((n) => n.kind === 'changes');
+  check(draft.status === 'changes' && sent.edits.length === 2 && sent.body.includes('Maitland too'), 'the rewritten paragraphs are saved with the request');
+  check(sent.edits[0].i === 3 && sent.edits[0].under === 'Getting here' && sent.edits[0].was === 'Take US 17-92 north into Maitland.' && sent.edits[0].now.startsWith('From Winter Park'), 'each one carries its heading and the wording before and after');
+  check(sent.edits[1].now.split('\n').length === 3, 'a rewritten list keeps one point per line');
+  if (mailPort) {
+    const mail = await nextEmail((m) => /rewrote 2 paragraphs in "Winter Park location page"/.test(m.subject || ''), 'the rewritten paragraphs');
+    check(mail.text.includes('Rewrote, under "Getting here": Was: Take US 17-92 north into Maitland.') && mail.text.includes('Now: From Winter Park, take US 17-92'), 'the email lists each rewritten paragraph, before and after');
+  }
+  await client.locator('.note-rewrites summary').click();
+  await client.locator('.rewrite').nth(1).waitFor();
+  await shot(client, '20-client-rewrites-phone');
+
+  await admin.goto(`${BASE}/#/post/${draftId}`);
+  await admin.locator('.rewrite').nth(1).waitFor();
+  check((await admin.locator('.rewrite-now').first().innerText()).includes('From Winter Park'), 'the team sees the wording before and after in the notes');
+  await admin.locator('.rewrite').first().getByRole('button', { name: 'Show in the draft' }).click();
+  await admin.locator('.doc-body > .is-flash').waitFor();
+  await shot(admin, '21-team-rewrites');
+
+  // taking the request back puts the edits back on the device as unsent
+  await client.getByRole('button', { name: 'Undo' }).click();
+  await client.getByRole('button', { name: /Keep editing the text \(2 unsent\)/ }).waitFor();
+  draft = await draftOf(team);
+  check(draft.status === 'pending' && draft.notes.every((n) => !n.edits.length) && draft.notes.some((n) => n.kind === 'note' && n.body.includes('Maitland too')), 'taking the request back returns the edits to the device and keeps the note');
+
+  // long notes
+  const longNote = 'Please rework this section. '.repeat(600).trim();
+  check((await post(phone, `posts/${draftId}/notes`, { body: longNote })).status() === 200 && longNote.length > 16000, 'a note can run to 20,000 characters');
+  check((await post(phone, `posts/${draftId}/notes`, { body: 'x'.repeat(20001) })).status() === 400, 'and no further');
+  check((await post(phone, `posts/${draftId}/decision`, { decision: 'changes', edits: [{ i: 1, under: '', was: 'Same', now: 'Same' }] })).status() === 400, 'edits that change nothing are not a request');
+  check((await post(phone, `posts/${carousel.id}/decision`, { decision: 'changes', edits: [{ i: 1, under: '', was: 'One', now: 'Two' }] })).status() === 400, 'only a written draft takes rewritten paragraphs');
+  await client.getByRole('button', { name: 'Request edits' }).click();
+  await client.getByRole('textbox', { name: 'What should change' }).fill('Half a thought about the intro');
+  await client.reload();
+  await client.getByRole('button', { name: 'Request edits' }).click();
+  check((await client.getByRole('textbox', { name: 'What should change' }).inputValue()) === 'Half a thought about the intro', 'an unsent note is kept on the device too');
+  await client.keyboard.press('Escape');
+
+  // ----- signing in from the growth report -----
+  if (vars.PORTAL_LINK_SECRET) {
+    console.log('Client: arrive from the growth report without the passcode');
+    const { createHmac, randomBytes } = await import('node:crypto');
+    const link = (secret, seconds = 120) => {
+      const expires = Math.floor(Date.now() / 1000) + seconds;
+      const nonce = randomBytes(16).toString('hex');
+      return `${BASE}/sso?t=${expires}.${nonce}.${createHmac('sha256', secret).update(`nm-portal-handoff:${expires}.${nonce}`).digest('hex')}`;
+    };
+    const arrive = async (url) => {
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await page.locator('.topbar, .login').first().waitFor();
+      const me = await ctx.request.get(`${BASE}/api/me`);
+      const out = { status: me.status(), role: me.status() === 200 ? (await me.json()).role : null, url: page.url() };
+      await ctx.close();
+      return out;
+    };
+    const good = link(vars.PORTAL_LINK_SECRET);
+    const first = await arrive(good);
+    check(first.role === 'client' && !first.url.includes('sso'), 'a signed link from the report opens the portal as the reviewer, no passcode');
+    check((await arrive(good)).status === 401, 'the same link does not work a second time');
+    check((await arrive(link('not-the-shared-secret-0123456789'))).status === 401, 'a link signed with another secret is refused');
+    check((await arrive(link(vars.PORTAL_LINK_SECRET, -5))).status === 401, 'an expired link is refused');
+    check((await arrive(link(vars.PORTAL_LINK_SECRET, 3600))).status === 401, 'so is one that claims to last an hour');
+    await admin.goto(link(vars.PORTAL_LINK_SECRET));
+    await admin.locator('.topbar').waitFor();
+    check((await (await team.request.get(`${BASE}/api/me`)).json()).role === 'admin', 'the team stays signed in as the team when following a link');
+  }
+
   await team.close();
   await phone.close();
   console.log(`\nAll ${passed} checks passed.`);
