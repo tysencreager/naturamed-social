@@ -33,6 +33,25 @@ export function notificationStatus(env) {
 const escapeHtml = (value) =>
   String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// How much rewritten text one email carries before it points to the portal for the rest.
+const EMAIL_ROOM = 9000;
+
+// One line per rewritten paragraph: where it sits, the wording before and the wording now.
+function editLines(edits) {
+  const lines = [];
+  let room = EMAIL_ROOM;
+  let shown = 0;
+  for (const edit of edits) {
+    const textOf = `Was: ${edit.was}\n\nNow: ${edit.now || '(removed)'}`;
+    if (shown && textOf.length > room) break;
+    lines.push({ label: edit.under ? `Rewrote, under "${edit.under}"` : 'Rewrote', text: textOf.length > EMAIL_ROOM ? `${textOf.slice(0, EMAIL_ROOM)}...` : textOf, pre: true });
+    room -= textOf.length;
+    shown += 1;
+  }
+  if (shown < edits.length) lines.push({ text: `${edits.length - shown} more rewritten ${edits.length - shown === 1 ? 'paragraph is' : 'paragraphs are'} in the portal.` });
+  return lines;
+}
+
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 async function sendEmail(env, { subject, lines, link, linkLabel }) {
@@ -44,7 +63,7 @@ ${lines
     l.quote
       ? `<p style="margin:0 0 16px;padding:14px 16px;background:#f0ecde;border-radius:12px;white-space:pre-wrap">${escapeHtml(l.text)}</p>`
       : l.label
-        ? `<p style="margin:0 0 10px"><span style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#5c6669">${escapeHtml(l.label)}</span><br>${escapeHtml(l.text)}</p>`
+        ? `<p style="margin:0 0 ${l.pre ? '16px;white-space:pre-wrap' : '10px'}"><span style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#5c6669">${escapeHtml(l.label)}</span><br>${escapeHtml(l.text)}</p>`
         : `<p style="margin:0 0 16px${l.lead ? ';font-size:20px;font-weight:600;line-height:1.3' : ''}">${escapeHtml(l.text)}</p>`,
   )
   .join('\n')}
@@ -91,7 +110,8 @@ export function notify(context, { event, post, note }) {
 
   const who = env.CLIENT_NAME || 'Your client';
   const url = `${new URL(request.url).origin}/#/post/${post.id}`;
-  const summary = `${who} ${VERBS[event]} "${post.title}"`;
+  const edits = Array.isArray(note.edits) ? note.edits : [];
+  const summary = `${who} ${edits.length ? `rewrote ${edits.length} ${edits.length === 1 ? 'paragraph' : 'paragraphs'} in` : VERBS[event]} "${post.title}"`;
 
   const work = (async () => {
     const jobs = [];
@@ -105,7 +125,7 @@ export function notify(context, { event, post, note }) {
             summary,
             text: `${summary}${note.body ? `: ${note.body}` : ''}`,
             post: { id: post.id, title: post.title, type: post.type, version: post.version },
-            note: { body: note.body, timecode: note.timecode, caption_suggestion: note.caption_suggestion },
+            note: { body: note.body, timecode: note.timecode, caption_suggestion: note.caption_suggestion, edits },
             url,
             at: now(),
           }),
@@ -120,6 +140,7 @@ export function notify(context, { event, post, note }) {
       if (info.slide) lines.push({ label: 'About', text: `Slide ${info.slide}` });
       if (note.timecode != null) lines.push({ label: 'About', text: `${clock(note.timecode)} in the video` });
       if (note.caption_suggestion) lines.push({ label: 'Suggested caption', text: note.caption_suggestion });
+      lines.push(...editLines(edits));
       lines.push({ label: 'Post', text: `${TYPE_NAMES[post.type] || 'Post'}${post.version > 1 ? `, version ${post.version}` : ''}${info.round ? `, in ${info.round}` : ''}` });
       lines.push({
         label: 'Round so far',

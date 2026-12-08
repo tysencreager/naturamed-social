@@ -4,6 +4,9 @@ ADMIN_PASSCODE=team-local-passcode
 SESSION_SECRET=local-development-secret-change-me-0123456789
 CLIENT_NAME=Karolina
 
+# Sign-in handed over from the growth report. The same value goes on the report's project.
+PORTAL_LINK_SECRET=local-portal-link-secret-0123456789
+
 # Email alerts. Locally these point at a stand-in that the smoke test starts,
 # so nothing is ever sent. On Cloudflare, set RESEND_API_KEY and NOTIFY_EMAIL_TO
 # as described in README.md and leave EMAIL_API_URL unset.

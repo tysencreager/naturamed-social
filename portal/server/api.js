@@ -12,6 +12,11 @@ const TYPE_ERROR = 'Choose reel, carousel, static post, Google post or written d
 // What a written draft is, and how much of its converted text the portal keeps.
 const DOC_KINDS = ['blog', 'location', 'page'];
 const MAX_DOC_HTML = 600000;
+// How long a note can be, and how much rewritten text one request can carry.
+const NOTE_LIMIT = 20000;
+const EDIT_LIMIT = 6000; // one rewritten paragraph
+const EDITS_MAX = 150;
+const EDITS_ROOM = 600000;
 // Pillars belong to the social and Google posts, not to written drafts.
 const takesPillar = (type) => type !== 'doc';
 const PLATFORMS = ['instagram', 'facebook', 'google'];
@@ -108,7 +113,7 @@ async function login(env, request) {
 /* ---------- reading ---------- */
 
 async function loadState(env, role) {
-  const [batches, posts, media, notes, pillars, tags, buttons, docs] = (
+  const [batches, posts, media, notes, pillars, tags, buttons, docs, rewrites] = (
     await env.DB.batch([
       env.DB.prepare('SELECT * FROM batches ORDER BY created_at DESC'),
       env.DB.prepare('SELECT * FROM posts ORDER BY scheduled_for IS NULL, scheduled_for, created_at'),
@@ -118,6 +123,7 @@ async function loadState(env, role) {
       env.DB.prepare('SELECT * FROM post_pillars'),
       env.DB.prepare('SELECT * FROM post_buttons'),
       env.DB.prepare('SELECT * FROM post_docs'),
+      env.DB.prepare('SELECT note_id, edits FROM note_edits'),
     ])
   ).map((r) => r.results);
 
@@ -126,6 +132,7 @@ async function loadState(env, role) {
   const notesByPost = groupBy(notes, 'post_id');
   const buttonByPost = new Map(buttons.map((b) => [b.post_id, { label: b.label, url: b.url }]));
   const docByPost = new Map(docs.map((d) => [d.post_id, { kind: d.kind, html: d.html, words: d.words }]));
+  const editsByNote = new Map(rewrites.map((r) => [r.note_id, parseEdits(r.edits)]));
   const pillarIds = new Set(pillars.map((p) => p.id));
   const pillarByPost = new Map(tags.filter((t) => pillarIds.has(t.pillar_id)).map((t) => [t.post_id, t.pillar_id]));
   const postsByBatch = groupBy(
@@ -165,7 +172,7 @@ async function loadState(env, role) {
           updated_at: post.updated_at,
           decided_at: post.decided_at,
           media: (mediaByPost.get(post.id) || []).map(publicMedia),
-          notes: (notesByPost.get(post.id) || []).map((n) => ({ ...n, resolved: !!n.resolved })),
+          notes: (notesByPost.get(post.id) || []).map((n) => ({ ...n, resolved: !!n.resolved, edits: editsByNote.get(n.id) || [] })),
         })),
       })),
   };
@@ -186,6 +193,15 @@ function publicMedia(m) {
     height: m.height,
     duration: m.duration,
   };
+}
+
+function parseEdits(value) {
+  try {
+    const list = JSON.parse(value);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 function groupBy(rows, key) {
@@ -222,7 +238,7 @@ async function getVisiblePost(env, session, id) {
 
 async function noteFields(env, post, body) {
   const out = {
-    body: text(body.body, 4000, { label: 'Your note' }),
+    body: text(body.body, NOTE_LIMIT, { label: 'Your note' }),
     media_id: null,
     timecode: null,
     caption_suggestion: null,
@@ -241,6 +257,32 @@ async function noteFields(env, post, body) {
   }
   return out;
 }
+
+// Paragraphs rewritten in "Edit the text": where each one sits, the wording before and the wording now.
+// Only a written draft takes them, and only the ones that really changed are kept.
+function editFields(post, body) {
+  if (post.type !== 'doc' || body.edits == null) return [];
+  if (!Array.isArray(body.edits)) throw new HttpError(400, 'Those edits could not be read.');
+  if (body.edits.length > EDITS_MAX) throw new HttpError(400, `That is more than ${EDITS_MAX} rewritten paragraphs. Please send them in two parts.`);
+  const seen = new Set();
+  const edits = [];
+  for (const item of body.edits) {
+    if (!item || typeof item !== 'object') throw new HttpError(400, 'Those edits could not be read.');
+    const i = Number(item.i);
+    if (!Number.isInteger(i) || i < 0 || i > 100000 || seen.has(i)) throw new HttpError(400, 'Those edits could not be read.');
+    seen.add(i);
+    const was = text(item.was, EDIT_LIMIT, { label: 'The original paragraph' });
+    const nowText = text(item.now, EDIT_LIMIT, { label: 'A rewritten paragraph' });
+    if (!was || was === nowText) continue;
+    edits.push({ i, under: text(item.under, 300, { label: 'A heading' }), was, now: nowText });
+  }
+  edits.sort((x, y) => x.i - y.i);
+  if (JSON.stringify(edits).length > EDITS_ROOM) throw new HttpError(400, 'That is a lot of rewritten text for one go. Please send it in two parts.');
+  return edits;
+}
+
+const editsStatement = (env, post, noteId, edits) =>
+  env.DB.prepare('INSERT INTO note_edits (note_id, post_id, edits) VALUES (?, ?, ?)').bind(noteId, post.id, JSON.stringify(edits));
 
 function insertNote(env, post, author, kind, f) {
   const id = newId();
@@ -272,10 +314,12 @@ async function decide(context, session, postId) {
       env.DB.prepare(`UPDATE posts SET status = 'pending', decided_at = NULL, updated_at = ? WHERE id = ?`).bind(ts, post.id),
     ];
     if (last && last.author === author) {
+      // Rewritten paragraphs are taken back with the decision; the browser keeps them as unsent edits.
       statements.push(
         last.body || last.caption_suggestion
           ? env.DB.prepare(`UPDATE notes SET kind = 'note' WHERE id = ?`).bind(last.id)
           : env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(last.id),
+        env.DB.prepare('DELETE FROM note_edits WHERE note_id = ?').bind(last.id),
       );
     }
     await env.DB.batch(statements);
@@ -284,15 +328,17 @@ async function decide(context, session, postId) {
 
   if (decision !== 'approved' && decision !== 'changes') throw new HttpError(400, 'Unknown decision.');
   const fields = await noteFields(env, post, body);
-  if (decision === 'changes' && !fields.body && !fields.caption_suggestion) {
+  const edits = decision === 'changes' ? editFields(post, body) : [];
+  if (decision === 'changes' && !fields.body && !fields.caption_suggestion && !edits.length) {
     throw new HttpError(400, 'Please add a short note about what should change.');
   }
   const note = insertNote(env, post, author, decision === 'approved' ? 'approve' : 'changes', fields);
   await env.DB.batch([
     env.DB.prepare('UPDATE posts SET status = ?, decided_at = ?, updated_at = ? WHERE id = ?').bind(decision, ts, ts, post.id),
     note.statement,
+    ...(edits.length ? [editsStatement(env, post, note.id, edits)] : []),
   ]);
-  if (author === 'client') notify(context, { event: decision === 'approved' ? 'approved' : 'changes_requested', post, note: fields });
+  if (author === 'client') notify(context, { event: decision === 'approved' ? 'approved' : 'changes_requested', post, note: { ...fields, edits } });
   return json({ ok: true, note_id: note.id });
 }
 
@@ -317,7 +363,10 @@ async function deleteNote(env, session, noteId) {
     if (note.author !== author) throw new HttpError(403, 'You can only remove your own notes.');
   }
   if (note.kind !== 'note') throw new HttpError(400, 'Use Undo to take back a decision.');
-  await env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(noteId).run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(noteId),
+    env.DB.prepare('DELETE FROM note_edits WHERE note_id = ?').bind(noteId),
+  ]);
   return json({ ok: true });
 }
 
@@ -496,6 +545,7 @@ async function removePost(env, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM media WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notes WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM note_edits WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_pillars WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_buttons WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_docs WHERE post_id = ?').bind(id),
