@@ -4,7 +4,7 @@
 import { CONFIG } from './config.js';
 import { api, refresh, isAdmin, findPost } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, fmtClock, plural } from './dom.js';
-import { statusPill, pillarChip, typeDetail, platformText, notice, isDoc, docKind } from './ui.js';
+import { statusPill, pillarChip, typeDetail, platformText, notice, isDoc, docKind, publishMark, publishCheckPill } from './ui.js';
 import { createCarousel, createReelPlayer, ratioOf } from './viewer.js';
 import { docNodes, PDF_TYPE } from './docx.js';
 import { NOTE_LIMIT, noteDraft, savedEdits, signature, editorNodes, editList } from './rewrite.js';
@@ -309,6 +309,7 @@ export async function postView(ctx, postId) {
         'div',
         { class: 'post-meta' },
         statusPill(post),
+        publishCheckPill(post),
         pillarChip(post),
         post.version > 1 && h('span', { class: 'meta-item' }, `Version ${post.version}`),
         post.scheduled_for && h('span', { class: 'meta-item' }, icon('calendar', 16), `${isDraft ? 'Planned to go live' : 'Planned for'} ${fmtDay(post.scheduled_for)}`),
@@ -334,6 +335,49 @@ export async function postView(ctx, postId) {
             'Delete',
           ),
         ),
+    );
+  }
+
+  // Team only: mark an approved post as scheduled or posted, or clear the mark (null).
+  async function markPublish(state) {
+    await api(`posts/${post.id}/publish`, { method: 'PUT', body: { state } });
+    await reload();
+  }
+
+  function publishButton(state, label, cls = 'btn-secondary') {
+    return h(
+      'button',
+      { class: `btn ${cls} btn-sm`, type: 'button', onclick: (e) => busy(e.currentTarget, () => markPublish(state).catch((err) => toast(err.message, { tone: 'warn' }))) },
+      icon(state === 'posted' ? 'send' : state === 'scheduled' ? 'clock' : 'x', 16),
+      label,
+    );
+  }
+
+  // Shown to the team when a post was marked, then reopened, sent back for edits or revised.
+  function staleNotice() {
+    const mark = admin ? publishMark(post) : null;
+    if (!mark || mark.current) return null;
+    const since =
+      mark.version < post.version
+        ? `before version ${post.version} was made`
+        : post.status === 'changes'
+          ? `before ${CONFIG.clientName} asked for edits`
+          : 'before the approval was taken back';
+    const where =
+      mark.state === 'posted'
+        ? `The old version may still be live. Update it where it was ${isDraft ? 'published' : 'posted'}, then clear this mark.`
+        : 'If it is still in the scheduler, update or pause it there, then clear this mark.';
+    return h(
+      'div',
+      { class: 'publish-stale', role: 'status' },
+      icon('alert', 18),
+      h(
+        'div',
+        { class: 'publish-stale-text' },
+        h('p', { class: 'publish-stale-title' }, `Marked ${mark.label.toLowerCase()} ${since}`),
+        h('p', {}, where),
+        h('div', { class: 'publish-actions' }, publishButton(null, 'Clear mark')),
+      ),
     );
   }
 
@@ -433,11 +477,40 @@ export async function postView(ctx, postId) {
             ),
         ),
       );
+    } else if (post.status === 'approved' && admin) {
+      // The team marks what happened after approval. Nothing here changes what the client sees.
+      const mark = publishMark(post);
+      const current = mark && mark.current ? mark : null;
+      const publishWord = isDraft ? 'published' : 'posted';
+      if (current) decisionBox.classList.add(current.state === 'posted' ? 'is-done' : 'is-sched');
+      fill(decisionBox, h(
+          'div',
+          { class: 'decision-text' },
+          current
+            ? h('p', { class: 'decision-title' }, icon(current.state === 'posted' ? 'send' : 'clock', 18), current.label)
+            : h('p', { class: 'decision-title' }, icon('check', 18), 'Approved'),
+          h(
+            'p',
+            { class: 'decision-sub' },
+            current
+              ? `Approved ${fmtAgo(post.decided_at)}. Marked ${current.label.toLowerCase()} ${fmtAgo(current.marked_at)}. Only the team sees this.`
+              : `${fmtAgo(post.decided_at)}. ${isDraft ? 'Ready to publish.' : 'Ready to schedule.'} Mark it once it is in the scheduler or live.`,
+          ),
+        ),
+        h(
+          'div',
+          { class: 'publish-actions' },
+          !current && publishButton('scheduled', 'Mark scheduled'),
+          (!current || current.state === 'scheduled') && publishButton('posted', `Mark ${publishWord}`),
+          current && publishButton(null, 'Clear', 'btn-quiet'),
+        ),
+        h('div', { class: 'decision-links' }, undo('Undo approval'), h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: requestEdits }, icon('pencil', 16), 'Request edits instead')),
+      );
     } else if (post.status === 'approved') {
-      const after = isDraft ? (admin ? 'Ready to publish.' : `${CONFIG.teamName} will get it ready to publish.`) : admin ? 'Ready to schedule.' : `${CONFIG.teamName} will schedule it as planned.`;
+      const after = isDraft ? `${CONFIG.teamName} will get it ready to publish.` : `${CONFIG.teamName} will schedule it as planned.`;
       fill(decisionBox, h('div', { class: 'decision-text' }, h('p', { class: 'decision-title' }, icon('check', 18), 'Approved'), h('p', { class: 'decision-sub' }, `${fmtAgo(post.decided_at)}. ${after}`)),
         h('div', { class: 'decision-links' }, undo('Undo'), h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: requestEdits }, icon('pencil', 16), 'Request edits instead')),
-        !admin && nextStep(),
+        nextStep(),
       );
     } else {
       fill(decisionBox, h(
@@ -450,6 +523,8 @@ export async function postView(ctx, postId) {
         !admin && nextStep(),
       );
     }
+    const stale = staleNotice();
+    if (stale) decisionBox.prepend(stale);
   }
 
   function paintCaption() {

@@ -14,7 +14,16 @@ import { HttpError, json, now } from './util.js';
 const RESEND_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM = 'NaturaMed Review Portal <onboarding@resend.dev>';
 const TYPE_NAMES = { reel: 'Reel', carousel: 'Carousel', static: 'Static post', gbp: 'Google post', doc: 'Written draft' };
-const VERBS = { approved: 'approved', changes_requested: 'requested edits on', note: 'left a note on' };
+const VERBS = { approved: 'approved', changes_requested: 'requested edits on', note: 'left a note on', reopened: 'took back the approval on' };
+
+// When the client acts on a post the team already marked as scheduled or posted.
+function publishLine(post, publish) {
+  if (!publish) return null;
+  if (publish.state === 'posted') {
+    return { label: 'Heads up', text: `You marked this as ${post.type === 'doc' ? 'published' : 'posted'}. The live version may need updating.` };
+  }
+  return { label: 'Heads up', text: 'You marked this as scheduled. Update or pause it in the scheduler before it goes out.' };
+}
 
 const recipients = (env) =>
   String(env.NOTIFY_EMAIL_TO || '')
@@ -102,8 +111,9 @@ async function describe(env, post, note) {
   return { round: batch[0] ? batch[0].title : '', tally, total, slide };
 }
 
-// Called after the client approves, requests edits or leaves a note.
-export function notify(context, { event, post, note }) {
+// Called after the client approves, requests edits or leaves a note, or reopens a post the team
+// already marked as scheduled or posted. `publish` is that mark, if there is one.
+export function notify(context, { event, post, note, publish = null }) {
   const { env, request } = context;
   const status = notificationStatus(env);
   if (!status.email && !status.webhook) return;
@@ -126,6 +136,7 @@ export function notify(context, { event, post, note }) {
             text: `${summary}${note.body ? `: ${note.body}` : ''}`,
             post: { id: post.id, title: post.title, type: post.type, version: post.version },
             note: { body: note.body, timecode: note.timecode, caption_suggestion: note.caption_suggestion, edits },
+            publish,
             url,
             at: now(),
           }),
@@ -136,6 +147,8 @@ export function notify(context, { event, post, note }) {
       const info = await describe(env, post, note);
       const done = event !== 'note' && info.total > 0 && info.tally.pending === 0;
       const lines = [{ text: `${summary}.`, lead: true }];
+      const heads = publishLine(post, publish);
+      if (heads) lines.push(heads);
       if (note.body) lines.push({ text: note.body, quote: true });
       if (info.slide) lines.push({ label: 'About', text: `Slide ${info.slide}` });
       if (note.timecode != null) lines.push({ label: 'About', text: `${clock(note.timecode)} in the video` });

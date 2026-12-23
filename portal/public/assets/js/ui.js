@@ -28,8 +28,46 @@ export const hasPlanPosts = (posts) => posts.some((p) => !p.hidden && !isDoc(p))
 const PLATFORM_LABELS = { instagram: 'Instagram', facebook: 'Facebook', google: 'Google Business Profile' };
 export const platformText = (post) => post.platforms.map((p) => PLATFORM_LABELS[p] || p).join(' + ');
 
+// Team only: whether an approved post has been scheduled or posted. A mark is current while the post
+// is still approved on the version that was marked; otherwise the post changed after it was marked.
+export function publishMark(post) {
+  const mark = isAdmin() ? post.publish : null;
+  if (!mark) return null;
+  const posted = isDoc(post) ? 'Published' : 'Posted';
+  return {
+    ...mark,
+    current: post.status === 'approved' && mark.version === post.version,
+    label: mark.state === 'posted' ? posted : 'Scheduled',
+  };
+}
+
+// Counts for the team: approved posts still to schedule, scheduled, posted, and marked posts that changed since.
+export function publishTally(posts) {
+  const t = { toSchedule: 0, scheduled: 0, posted: 0, check: 0 };
+  for (const post of posts) {
+    if (post.hidden) continue;
+    const mark = publishMark(post);
+    if (mark && !mark.current) t.check += 1;
+    if (post.status !== 'approved') continue;
+    if (mark && mark.current) t[mark.state === 'posted' ? 'posted' : 'scheduled'] += 1;
+    else t.toSchedule += 1;
+  }
+  return t;
+}
+
+// A small warning for a marked post that changed after it was scheduled or posted.
+export function publishCheckPill(post) {
+  const mark = publishMark(post);
+  if (!mark || mark.current) return null;
+  return pill(mark.state === 'posted' ? 'Check the live post' : 'Check the scheduler', 'warn', 'alert');
+}
+
 export function statusInfo(post) {
   if (post.hidden) return { label: 'Upload not finished', tone: 'draft', icon: 'alert' };
+  const mark = publishMark(post);
+  if (mark && mark.current) {
+    return mark.state === 'posted' ? { label: mark.label, tone: 'done', icon: 'send' } : { label: 'Scheduled', tone: 'sched', icon: 'clock' };
+  }
   if (post.status === 'approved') return { label: 'Approved', tone: 'ok', icon: 'check' };
   if (post.status === 'changes') return { label: 'Edits requested', tone: 'warn', icon: 'pencil' };
   if (post.version > 1) return { label: 'Revised, ready for review', tone: 'pending', icon: 'eye' };
@@ -98,6 +136,7 @@ export function postCard(post) {
         'div',
         { class: 'post-card-foot' },
         statusPill(post),
+        publishCheckPill(post),
         pillarChip(post),
         notes > 0 && h('span', { class: 'note-count' }, icon('message', 15), `${notes} ${plural(notes, 'note')}`),
       ),

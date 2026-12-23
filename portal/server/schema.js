@@ -94,6 +94,13 @@ const STATEMENTS = [
     post_id TEXT NOT NULL,
     edits TEXT NOT NULL DEFAULT '[]'
   )`,
+  // Team only: an approved post the team has scheduled or posted, and which version that was.
+  `CREATE TABLE IF NOT EXISTS post_publish (
+    post_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    marked_at TEXT NOT NULL
+  )`,
   // Sign-in links from the growth report that have been used, so each one works once.
   `CREATE TABLE IF NOT EXISTS sso_links (
     signature TEXT PRIMARY KEY,

@@ -20,6 +20,8 @@ const EDITS_ROOM = 600000;
 // Pillars belong to the social and Google posts, not to written drafts.
 const takesPillar = (type) => type !== 'doc';
 const PLATFORMS = ['instagram', 'facebook', 'google'];
+// What the team can mark an approved post as. The client never sees this.
+const PUBLISH_STATES = ['scheduled', 'posted'];
 // Button choices for a Google Business Profile post.
 const BUTTON_LABELS = ['Book', 'Learn more', 'Sign up', 'Call now'];
 
@@ -84,6 +86,7 @@ async function route(context) {
   if (is('DELETE', 'batches', '*')) return (await admin(), deleteBatch(env, b));
   if (is('POST', 'posts')) return (await admin(), createPost(env, request));
   if (is('PATCH', 'posts', '*')) return (await admin(), updatePost(env, request, b));
+  if (is('PUT', 'posts', '*', 'publish')) return (await admin(), markPublished(env, request, b));
   if (is('DELETE', 'posts', '*')) return (await admin(), deletePost(env, b));
   if (is('DELETE', 'media', '*')) return (await admin(), deleteMedia(env, b));
   if (is('POST', 'uploads')) return (await admin(), startUpload(env, request));
@@ -113,7 +116,7 @@ async function login(env, request) {
 /* ---------- reading ---------- */
 
 async function loadState(env, role) {
-  const [batches, posts, media, notes, pillars, tags, buttons, docs, rewrites] = (
+  const [batches, posts, media, notes, pillars, tags, buttons, docs, rewrites, marks] = (
     await env.DB.batch([
       env.DB.prepare('SELECT * FROM batches ORDER BY created_at DESC'),
       env.DB.prepare('SELECT * FROM posts ORDER BY scheduled_for IS NULL, scheduled_for, created_at'),
@@ -124,6 +127,7 @@ async function loadState(env, role) {
       env.DB.prepare('SELECT * FROM post_buttons'),
       env.DB.prepare('SELECT * FROM post_docs'),
       env.DB.prepare('SELECT note_id, edits FROM note_edits'),
+      env.DB.prepare('SELECT * FROM post_publish'),
     ])
   ).map((r) => r.results);
 
@@ -133,6 +137,8 @@ async function loadState(env, role) {
   const buttonByPost = new Map(buttons.map((b) => [b.post_id, { label: b.label, url: b.url }]));
   const docByPost = new Map(docs.map((d) => [d.post_id, { kind: d.kind, html: d.html, words: d.words }]));
   const editsByNote = new Map(rewrites.map((r) => [r.note_id, parseEdits(r.edits)]));
+  // Scheduled or posted marks are for the team only.
+  const markByPost = new Map(isAdmin ? marks.map((m) => [m.post_id, { state: m.state, version: m.version, marked_at: m.marked_at }]) : []);
   const pillarIds = new Set(pillars.map((p) => p.id));
   const pillarByPost = new Map(tags.filter((t) => pillarIds.has(t.pillar_id)).map((t) => [t.post_id, t.pillar_id]));
   const postsByBatch = groupBy(
@@ -171,6 +177,7 @@ async function loadState(env, role) {
           created_at: post.created_at,
           updated_at: post.updated_at,
           decided_at: post.decided_at,
+          ...(isAdmin ? { publish: markByPost.get(post.id) || null } : {}),
           media: (mediaByPost.get(post.id) || []).map(publicMedia),
           notes: (notesByPost.get(post.id) || []).map((n) => ({ ...n, resolved: !!n.resolved, edits: editsByNote.get(n.id) || [] })),
         })),
@@ -304,6 +311,8 @@ async function decide(context, session, postId) {
   const ts = now();
 
   if (decision === 'pending') {
+    // If the client reopens a post the team already scheduled or posted, the team needs to hear about it.
+    const mark = author === 'client' && post.status === 'approved' ? await markFor(env, post.id) : null;
     // Undo: reopen the post and drop the decision marker it left behind.
     const last = await env.DB.prepare(
       `SELECT * FROM notes WHERE post_id = ? AND version = ? AND kind IN ('approve', 'changes') ORDER BY created_at DESC LIMIT 1`,
@@ -323,6 +332,7 @@ async function decide(context, session, postId) {
       );
     }
     await env.DB.batch(statements);
+    if (mark) notify(context, { event: 'reopened', post, note: {}, publish: mark });
     return json({ ok: true });
   }
 
@@ -338,7 +348,10 @@ async function decide(context, session, postId) {
     note.statement,
     ...(edits.length ? [editsStatement(env, post, note.id, edits)] : []),
   ]);
-  if (author === 'client') notify(context, { event: decision === 'approved' ? 'approved' : 'changes_requested', post, note: { ...fields, edits } });
+  if (author === 'client') {
+    const publish = decision === 'approved' ? null : await markFor(env, post.id);
+    notify(context, { event: decision === 'approved' ? 'approved' : 'changes_requested', post, note: { ...fields, edits }, publish });
+  }
   return json({ ok: true, note_id: note.id });
 }
 
@@ -350,7 +363,7 @@ async function addNote(context, session, postId) {
   const author = session.role === 'admin' ? 'team' : 'client';
   const note = insertNote(env, post, author, 'note', fields);
   await note.statement.run();
-  if (author === 'client') notify(context, { event: 'note', post, note: fields });
+  if (author === 'client') notify(context, { event: 'note', post, note: fields, publish: await markFor(env, post.id) });
   return json({ ok: true, note_id: note.id });
 }
 
@@ -549,6 +562,7 @@ async function removePost(env, id) {
     env.DB.prepare('DELETE FROM post_pillars WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_buttons WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM post_docs WHERE post_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM post_publish WHERE post_id = ?').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
   ]);
 }
@@ -556,6 +570,29 @@ async function removePost(env, id) {
 async function deletePost(env, id) {
   await getPost(env, id);
   await removePost(env, id);
+  return json({ ok: true });
+}
+
+/* ---------- team: scheduled and posted ---------- */
+
+const markFor = (env, postId) => env.DB.prepare('SELECT state, version, marked_at FROM post_publish WHERE post_id = ?').bind(postId).first();
+
+// Marks an approved post as scheduled or posted, or clears the mark (state null). The mark keeps the
+// version it was made on, so the team view can tell when a marked post has changed since.
+async function markPublished(env, request, id) {
+  const post = await getPost(env, id);
+  const body = await readJson(request);
+  if (body.state == null) {
+    await env.DB.prepare('DELETE FROM post_publish WHERE post_id = ?').bind(id).run();
+    return json({ ok: true });
+  }
+  if (!PUBLISH_STATES.includes(body.state)) throw new HttpError(400, 'Choose scheduled or posted.');
+  if (post.status !== 'approved') throw new HttpError(400, 'Only an approved post can be marked as scheduled or posted.');
+  await env.DB.prepare(
+    'INSERT INTO post_publish (post_id, state, version, marked_at) VALUES (?, ?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET state = excluded.state, version = excluded.version, marked_at = excluded.marked_at',
+  )
+    .bind(id, body.state, post.version, now())
+    .run();
   return json({ ok: true });
 }
 

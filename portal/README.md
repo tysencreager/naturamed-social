@@ -41,6 +41,12 @@ There is no build step. Everything in `public/` is served as it is.
 - Set the content pillars once (start from a drafted set or write your own), then tag each post with one.
 - "Copy invite" writes the text message for you.
 - Get an email whenever Karolina approves a post, requests edits or leaves a note (see "Email alerts").
+- Once a post is approved, mark it **Scheduled** or **Posted** (**Published** for a written draft) with
+  one click on the post. Only the team sees these marks; Karolina keeps seeing "Approved". Each round and
+  the rounds list show how many approved posts are still to schedule, scheduled and posted.
+- If Karolina reopens a marked post, asks for edits on it, or you send a revised version, the post shows
+  "Check the scheduler" (or "Check the live post") until you clear the mark or mark the new version.
+  Her alert email for that post says it was marked, so you know to update or pause it.
 - Upload a written draft (a Word file or a PDF) for a blog post or location page. A Word file is shown as a
   readable page; Karolina can select a sentence and quote it in a note. Content pillars, the calendar and
   the profile grid only cover the social and Google posts, so a round of drafts shows none of them.
@@ -118,7 +124,9 @@ After this, every push to `main` that touches `portal/` redeploys the site on it
    separately the first time. She stays signed in for 30 days.
 4. When she asks for edits: open the post, **Edit and send revision**, swap the files or fix the
    caption, say what changed, save. She sees "Revised, ready for review".
-5. Approved posts are yours to schedule. The portal does not post anything.
+5. Approved posts are yours to schedule. The portal does not post anything. When a post is in the
+   scheduler, open it and choose **Mark scheduled**; when it is live, **Mark posted**. Karolina never
+   sees these marks.
 
 ## Email alerts
 
