@@ -3,7 +3,7 @@
 import { CONFIG } from './config.js';
 import { api, store, isAdmin, findBatch, visiblePosts, tally } from './api.js';
 import { h, fill, icon, busy, toast, openDialog, confirmDialog, copyText, fmtDay, fmtAgo, numberWord, plural } from './dom.js';
-import { postCard, profileGrid, progressMeter, pill, field, notice, isDoc } from './ui.js';
+import { postCard, profileGrid, progressMeter, pill, field, notice, isDoc, publishTally } from './ui.js';
 import { weekCalendar, pillarsSection } from './plan.js';
 
 const VIEW_KEY = 'nm-review-view';
@@ -49,6 +49,10 @@ export async function homeView(ctx) {
           { class: 'round-row-meta' },
           [`${t.total} ${plural(t.total, nounFor(batch))}`, batch.due && `Review by ${fmtDay(batch.due)}`, `Created ${fmtAgo(batch.created_at)}`].filter(Boolean).join(' · '),
         ),
+        (() => {
+          const summary = publishSummary(batch, { compact: true });
+          return summary && h('p', { class: 'round-row-meta round-row-publish' }, summary[0], summary[1]);
+        })(),
       ),
       h('div', { class: 'round-row-side' }, batch.status === 'shared' ? pill(`Shared with ${CONFIG.clientName}`, 'ok', 'check') : pill('Draft', 'draft'), t.total > 0 && progressMeter(batch, { compact: true })),
       icon('chevronRight', 20),
@@ -115,6 +119,21 @@ function alertsLine() {
 // A round of written drafts only talks about drafts; anything with a social post in it talks about posts.
 const nounFor = (batch) => (batch.posts.length && batch.posts.every(isDoc) ? 'draft' : 'post');
 
+// Team only: where the approved posts stand once they leave the portal.
+function publishSummary(batch, { compact = false } = {}) {
+  const p = publishTally(batch.posts);
+  const drafts = nounFor(batch) === 'draft';
+  const parts = [
+    p.toSchedule && `${p.toSchedule} to ${drafts ? 'publish' : 'schedule'}`,
+    p.scheduled && `${p.scheduled} scheduled`,
+    p.posted && `${p.posted} ${drafts ? 'published' : 'posted'}`,
+  ].filter(Boolean);
+  const check = p.check > 0 && pill(`${p.check} to check`, 'warn', 'alert');
+  if (!parts.length && !check) return null;
+  if (compact) return [parts.join(' · '), check];
+  return h('span', { class: 'meta-item publish-summary' }, parts.length > 0 && [icon('clock', 16), parts.join(' · ')], check);
+}
+
 function clientHeadline(t, noun) {
   if (!t.total) return ['Nothing here yet.', ''];
   if (t.pending === 0) {
@@ -162,6 +181,7 @@ export async function roundView(ctx, batchId) {
           { class: 'lede' },
           batch.status === 'shared' ? pill(`Shared with ${CONFIG.clientName}`, 'ok', 'check') : pill('Draft', 'draft'),
           batch.due && h('span', { class: 'meta-item' }, icon('calendar', 16), `Review by ${fmtDay(batch.due)}`),
+          publishSummary(batch),
         ),
       ),
       h(
